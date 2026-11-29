@@ -3,6 +3,7 @@
 
 import { broadTargetReason, isInsideProject, preciousTargetReason, resolve, type Place } from './paths'
 import { invocationsOf, withoutHeredocs, type Invocation } from './shell'
+import { ASK, killServerDenial, socketKeyOf, tmuxCallOf, type Socket } from './tmux'
 
 export type Danger =
   // 実行させない。why は、Claude に返す理由（英語）
@@ -12,6 +13,9 @@ export type Danger =
   | { kind: 'match'; argv: string[]; label: string }
   // tmux のセッション、ウィンドウ、pane を閉じる。target は -t の値。利用者が開いているセッションなら止める
   | { kind: 'tmux'; target: string }
+  // 名前の付いたソケットの tmux のサーバーを止める。このセッションが起こしたサーバーなら通す。
+  // isStartedHere は、同じコマンドの中の、これより前で new-session しているか
+  | { kind: 'tmux-server'; socket: Socket; isStartedHere: boolean }
   // 作業ディレクトリの外のディレクトリを再帰的に消す。別のリポジトリなら止める
   | { kind: 'repos'; paths: string[] }
 
@@ -38,8 +42,6 @@ const firstOf = (words: string[], reasonOf: (word: string) => string | null): st
 
 // 語の中に、広い場所を指すものがあれば、その理由
 const firstBroad = (words: string[], place: Place, project: string): string | null => firstOf(words, word => broadTargetReason(word, place, project))
-
-const ASK = 'If the user really wants this, ask them to run it themselves with `! <command>`.'
 
 // pkill に渡すシグナルの指定（-9、-INT、-SIGTERM）。pgrep には渡せない。
 // WHY 大文字 2 文字以上: 1 文字の大文字（-F、-G、-P、-U）は、pgrep と共通の絞り込みの指定
@@ -107,6 +109,9 @@ const redirectsOf = (words: string[]): { target: string; isAppend: boolean }[] =
 // 作業ディレクトリの外の一時的な場所。別のリポジトリかを調べない
 const SCRATCH = ['/private/tmp/', '/tmp/', '/private/var/folders/', '/var/folders/']
 
+// tmux で、サーバーを起こしうる動詞
+const isStart = (verb: string): boolean => verb === 'new-session' || verb === 'new'
+
 // tmux で、セッション、ウィンドウ、pane を閉じる動詞
 const TMUX_KILLS = new Set(['kill-session', 'kill-window', 'kill-pane', 'killw', 'killp'])
 // killall の指定のうち、次の語を値として取るもの
@@ -114,7 +119,7 @@ const KILLALL_VALUE_FLAGS = new Set(['-u', '-t', '-c', '-s'])
 
 // 1 つの呼び出しが危険なら、その中身。危険でなければ空。
 // hasKill は、同じコマンドの中に kill があるか（pgrep や lsof の結果が kill に渡る形を拾うため）
-const dangersOfOne = (invocation: Invocation, place: Place, project: string, hasKill: boolean): Danger[] => {
+const dangersOfOne = (invocation: Invocation, place: Place, project: string, hasKill: boolean, started: ReadonlySet<string>): Danger[] => {
   const { name, args } = invocation
   // リダイレクトは、どのコマンドでも同じに読む。行頭がリダイレクトの語なら、それも含める
   const redirects = redirectsOf([name, ...args])
@@ -203,10 +208,17 @@ const dangersOfOne = (invocation: Invocation, place: Place, project: string, has
     case 'gh':
       return args[0] === 'repo' && args[1] === 'delete' ? deny(`danger-guard blocked this command: gh repo delete removes the repository from GitHub for good. ${ASK}`) : []
     case 'tmux': {
-      const verb = args.find(word => TMUX_KILLS.has(word) || word === 'kill-server')
-      if (verb === undefined) return []
+      // WHY kill-server を先に見る: kill-session -t a \; kill-server のように、後ろにつなげても見落とさない
+      if (args.includes('kill-server')) {
+        const { socket, verbs } = tmuxCallOf(args, place)
+        if (socket.kind !== 'named') return deny(killServerDenial(socket.seen))
+        // 1 つの tmux の中で、new-session \; kill-server とつないだ形も、先に起こしている
+        const isStartedHere = started.has(socketKeyOf(socket.socket)) || verbs.slice(0, verbs.indexOf('kill-server')).some(isStart)
+        return [{ kind: 'tmux-server', socket: socket.socket, isStartedHere }]
+      }
+      if (!args.some(word => TMUX_KILLS.has(word))) return []
       const others = `danger-guard blocked this command: it ends tmux sessions other than the one you started, which hold the user's other Claude sessions. Use tmux kill-session -t <the name you created>. ${ASK}`
-      if (verb === 'kill-server' || args.includes('-a')) return deny(others)
+      if (args.includes('-a')) return deny(others)
       const target = args[args.indexOf('-t') + 1]
       // -t が無ければ、いまのセッション。Claude 自身が動いている場所
       if (!args.includes('-t') || target === undefined || target.includes('$')) return deny(others)
@@ -244,16 +256,8 @@ const dangersOfOne = (invocation: Invocation, place: Place, project: string, has
 // 自分自身をパイプで 2 つ呼び、裏で動かす関数を定義して呼ぶ形。プロセスを増やし続けて、マシンを止める
 const FORK_BOMB = /(\w+|:)\s*\(\s*\)\s*\{\s*\1\s*\|\s*\1\s*&\s*\}\s*;\s*\1/
 
-// コマンドに含まれる危険な呼び出し。place.cwd は、セッションの作業ディレクトリ。
-// コマンドの中の cd を追い、その後ろの相対の道筋は、移った先から読む
-export const dangersOf = (command: string, place: Place): Danger[] => {
-  // WHY ヒアドキュメントの中身を除く: ファイルに書く文章やスクリプトで、実行するコマンドではない。
-  // コメントに書いた危険なコマンドの形で、編集そのものが止まった（2026-10-11）
-  const script = withoutHeredocs(command)
-  if (FORK_BOMB.test(script)) return deny(`danger-guard blocked this command: it is a fork bomb. ${ASK}`)
-  const project = place.cwd ?? '\0'
-  const invocations = invocationsOf(script)
-  const hasKill = invocations.some(invocation => invocation.name === 'kill')
+// 呼び出しを、それを実行するときの場所と一緒に返す。コマンドの中の cd を追い、その後ろの相対の道筋は、移った先から読む
+const placedOf = (invocations: Invocation[], place: Place): { invocation: Invocation; here: Place }[] => {
   let here: Place = place
   return invocations.flatMap(invocation => {
     if (invocation.name === 'cd' || invocation.name === 'pushd') {
@@ -263,7 +267,44 @@ export const dangersOf = (command: string, place: Place): Danger[] => {
       here = { ...here, cwd: next }
       return []
     }
-    return dangersOfOne(invocation, here, project, hasKill)
+    return [{ invocation, here }]
+  })
+}
+
+// その呼び出しが new-session する、名前の付いたソケット。無ければ null
+const startedSocketOf = ({ name, args }: Invocation, place: Place): Socket | null => {
+  if (name !== 'tmux') return null
+  const { socket, verbs } = tmuxCallOf(args, place)
+  return socket.kind === 'named' && verbs.some(isStart) ? socket.socket : null
+}
+
+// コマンドが new-session する、名前の付いたソケット
+export const tmuxStartsOf = (command: string, place: Place): Socket[] =>
+  placedOf(invocationsOf(withoutHeredocs(command)), place).flatMap(({ invocation, here }) => startedSocketOf(invocation, here) ?? [])
+
+// コマンドに含まれる危険な呼び出し。place.cwd は、セッションの作業ディレクトリ
+export const dangersOf = (command: string, place: Place): Danger[] => {
+  // WHY ヒアドキュメントの中身を除く: ファイルに書く文章やスクリプトで、実行するコマンドではない。
+  // コメントに書いた危険なコマンドの形で、編集そのものが止まった（2026-10-11）
+  const script = withoutHeredocs(command)
+  if (FORK_BOMB.test(script)) return deny(`danger-guard blocked this command: it is a fork bomb. ${ASK}`)
+  const project = place.cwd ?? '\0'
+  const invocations = invocationsOf(script)
+  const hasKill = invocations.some(invocation => invocation.name === 'kill')
+  // ここまでの呼び出しが new-session したソケット
+  const started = new Set<string>()
+  // WHY TMUX_TMPDIR があれば -L を通さない: -L の置き場所が変わり、調べるサーバーと止まるサーバーが別になる。
+  // 前置き、env、export のどれでも効くので、コマンドの文字で見る
+  const isMoved = script.includes('TMUX_TMPDIR')
+  return placedOf(invocations, place).flatMap(({ invocation, here }) => {
+    const found = dangersOfOne(invocation, here, project, hasKill, started).map((danger): Danger =>
+      isMoved && danger.kind === 'tmux-server' && danger.socket.flag === '-L'
+        ? { kind: 'deny', why: killServerDenial(`-L ${danger.socket.value} with TMUX_TMPDIR in the command`) }
+        : danger,
+    )
+    const socket = startedSocketOf(invocation, here)
+    if (socket !== null) started.add(socketKeyOf(socket))
+    return found
   })
 }
 
