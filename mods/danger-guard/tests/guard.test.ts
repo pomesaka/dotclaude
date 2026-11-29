@@ -102,6 +102,7 @@ const DENIED: { name: string; command: string; given: Given; why: string }[] = [
   { name: 'pgrep の結果を kill に渡す形', command: 'pgrep -f cat | xargs kill -9', given: { matched: APPS }, why: 'the pattern "cat" also matches 2 process(es)' },
   { name: '利用者のアプリが使っているポートを空ける', command: 'kill $(lsof -ti:3000)', given: { matched: APPS }, why: 'lsof -ti:3000 also matches 2 process(es)' },
   { name: '利用者の全プロセスを止める pkill', command: 'pkill -u p', given: { matched: APPS }, why: 'pkill -u p also matches 2 process(es)' },
+  { name: '前の判定が失敗しても、後ろの kill-server は止める', command: 'pkill -f x; tmux kill-server', given: { isBroken: true }, why: 'tmux kill-server ends every session' },
   { name: '利用者がつないでいる tmux のセッションを閉じる', command: 'tmux kill-session -t deck', given: { attached: 1 }, why: 'the tmux session "deck" has a client attached' },
   {
     name: '作業ディレクトリの外の、別のリポジトリを消す',
@@ -120,6 +121,13 @@ for (const one of DENIED) {
     expect(called.deny).toContain(one.why)
   })
 }
+
+test('tmux の接続は、閉じる相手と同じソケットのサーバーに聞く', async ($, on) => {
+  const seen = world(on, { attached: 0 })
+
+  await $.tool.call({ tool: 'Bash', command: 'tmux -L mine kill-session -t a' })
+  expect(seen.ran).toEqual([['tmux', '-L', 'mine', 'display-message', '-p', '-t', 'a', '#{session_attached}']])
+})
 
 test('広い場所の再帰的な削除は、何も実行せずに止める', async ($, on) => {
   const seen = world(on)

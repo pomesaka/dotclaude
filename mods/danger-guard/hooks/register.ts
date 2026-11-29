@@ -1,6 +1,5 @@
-import { atom, read, update, type EngineInterface, type Register } from 'claude-code'
-import { commandLinesOf, dangersOf, isProtected, tmuxStartsOf, type Danger } from './danger'
-import { ASK, isOwnServer, killServerDenial, serverOfOutput, socketKeyOf, type Server, type Socket } from './tmux'
+import type { EngineInterface, Register } from 'claude-code'
+import { ASK, commandLinesOf, dangersOf, isProtected, type Danger } from './danger'
 
 // 拒む理由に並べる、巻き込まれるプロセスの数の上限
 const LISTED_MAX = 8
@@ -25,33 +24,14 @@ const matchedBy = async ($: EngineInterface, argv: string[]): Promise<string[] |
 
 const exists = async ($: EngineInterface, path: string): Promise<boolean> => (await $.process.run(['test', '-e', path], { timeoutMs: 5_000 })).exitCode === 0
 
-// このセッションが起こした tmux のサーバー。ソケットの指定から、その PID。
-// WHY PID まで覚える: 同じ名前のソケットに、後からほかが起こしたサーバーは、別のサーバー。
-// WHY $.state: /reload-plugins をまたいで残る。セッションを開き直して消えても、止める側になるだけ
-const startedServers = atom({ plugin: 'danger-guard', key: 'tmuxServers' } as const, {})
-
-const serverOf = async ($: EngineInterface, socket: Socket): Promise<Server> => {
-  try {
-    // display-message は、サーバーを起こさない（tmux 3.6a で確認）
-    return serverOfOutput(await $.process.run(['tmux', socket.flag, socket.value, 'display-message', '-p', '#{pid}'], { timeoutMs: 5_000 }))
-  } catch {
-    return { kind: 'unknown' }
-  }
-}
-
 // 呼び出しを止める理由を返す。止めないなら null
 const blockReason = async ($: EngineInterface, danger: Danger, home: string | undefined): Promise<string | null> => {
   switch (danger.kind) {
     case 'deny':
       return danger.why
-    case 'tmux-server': {
-      const server = await serverOf($, danger.socket)
-      const recorded = (await read($, startedServers))[socketKeyOf(danger.socket)]
-      return isOwnServer(server, recorded, danger.isStartedHere) ? null : killServerDenial(socketKeyOf(danger.socket), danger.socket)
-    }
     case 'tmux': {
       // 利用者が開いているセッションは、Claude が試しに立てたものではない
-      const attached = await $.process.run(['tmux', 'display-message', '-p', '-t', danger.target, '#{session_attached}'], { timeoutMs: 5_000 })
+      const attached = await $.process.run(['tmux', ...danger.socket, 'display-message', '-p', '-t', danger.target, '#{session_attached}'], { timeoutMs: 5_000 })
       if (attached.exitCode !== 0 || !(Number.parseInt(attached.stdout.trim(), 10) > 0)) return null
       return `danger-guard blocked this command: the tmux session "${danger.target}" has a client attached, so the user is using it; it holds their other Claude sessions. Close only the sessions you created. ${ASK}`
     }
@@ -91,27 +71,12 @@ export const register: Register = on => {
   // WHY NOT settings.json の hook: hook は Mod にまとめる（2026-10-10 に利用者が決めた）
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
     const home = await $.env.get('HOME')
-    const place = { cwd: await $.session.cwd(), home }
-    for (const danger of dangersOf(e.command, place)) {
-      // WHY 判定ごとに受ける: 前の判定の失敗で、後ろの kill-server を調べないまま通さない。
-      // kill-server の問い合わせの失敗は serverOf が受けて、止める側にする
+    for (const danger of dangersOf(e.command, { cwd: await $.session.cwd(), home })) {
+      // WHY 判定ごとに受ける: 前の判定の失敗で、後ろの呼び出しの拒否まで飛ばさない
       const reason = await blockReason($, danger, home).catch(() => null)
       if (reason !== null) return { deny: reason }
     }
-    // 実行する前にサーバーが無く、後にあれば、このコマンドが起こしたサーバー
-    const absent: Socket[] = []
-    for (const socket of tmuxStartsOf(e.command, place)) {
-      if ((await serverOf($, socket)).kind === 'none') absent.push(socket)
-    }
-    const ran = await next(e)
-    // 実行されなかった。待つあいだにほかが起こしたサーバーを、自分のものにしない
-    if (ran.deny !== undefined) return ran
-    for (const socket of absent) {
-      const server = await serverOf($, socket)
-      if (server.kind !== 'running') continue
-      await update($, startedServers, servers => ({ ...servers, [socketKeyOf(socket)]: server.pid }))
-    }
-    return ran
+    return next(e)
     // WHY 調べられなかったら通す: この hook はすべての Bash を通る。読み損ねただけで、コマンドを止めない
   }).catch((_$, e, next) => next(e))
 }
