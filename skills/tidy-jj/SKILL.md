@@ -28,12 +28,13 @@ bun ${CLAUDE_SKILL_DIR}/inventory.ts <パス>
 
 jj、gh、claude-deck を読むだけで、何も書き換えない。jj は `--ignore-working-copy` で読むので、ほかのセッションの作業コピーは取り込まない。そのため、まだ取り込まれていない作業コピーの編集は見えない。
 
-出力の JSON の `summary` に件数、`revisions`、`bookmarks`、`workspaces` に 1 件ずつの `verdict` がある。`verdict.status` は次の 3 つで、根拠は `reasons`（済みと進行中）か `notes`（迷子）にある。
+出力の JSON の `summary` に件数、`revisions`、`bookmarks`、`workspaces` に 1 件ずつの `verdict` がある。`verdict.status` は次の 4 つで、根拠は `reasons`（済みと進行中）か `notes`（別のリモートと迷子）にある。
 
 | status | 意味 | 主な根拠 |
 |---|---|---|
 | `done` 済み | 中身が trunk にある | `in-trunk`、`pr-merged`（PR の head がローカルの bookmark と同じ）、`content-in-trunk`（変えたファイルの中身が trunk と同じ。squash で入った形） |
 | `active` 進行中 | 触らない | `pr-open`、`live-session`（claude-deck のセッションが生きている workspace から届く）、`session-status-unknown`（知らない status）、`default-workspace` |
+| `other-remote` 別のリモート | trunk のリモートとは別のリモート（`main@private` など）の bookmark の上にあるか、そこへ push 済み | `remotes` にリモートの名前と、そこへ push 済みか（`pushed`） |
 | `stray` 迷子 | どれでもない | `content-differs`、`pr-merged-but-moved`（マージの後にローカルで足した）、`pr-merged-into-other-base`（trunk でない base へのマージ）、`pr-closed`、`no-pr`、`remote-gone`、`conflict`、`divergent`、`ended-session` など |
 
 確かでないものは迷子に寄せてある。`prs` が `null` なら gh で調べられなかった（0 件は `[]`）。`sessions` が文字列なら claude-deck を読めなかったので、進行中の判定が欠けており、revision はどれも済みにならない。この 2 つのときは、片付けの案を出す前にそのことを伝える。
@@ -48,6 +49,7 @@ jj、gh、claude-deck を読むだけで、何も書き換えない。jj は `--
 
 - 済み: revision の `jj abandon` と、bookmark の `jj bookmark delete`（リモートに残っていれば、その後の `jj git push --deleted`）
 - 進行中: 触らない
+- 別のリモート: 「残す」か「捨てる」だけを案にし、PR と push の案にしない。非公開の履歴（案件名など）を公開のリポジトリへ押し出さないためだ。捨てる案には、`remotes` の `pushed` で、そのリモートに同じ中身がもうあるかを添える。`pushed` が false なら、捨てると中身はどこにも残らない
 - 迷子: `jj diff -r <commitId> --stat` と中身を見て、PR を出す（`create-pr` のスキル）、main に入れて push する、捨てる、残す、のどれかを revision ごとに案にする。`pr-merged-but-moved` は、マージの後に足した分だけを新しい PR にする案が多い
 - workspace: claude-deck のセッションのもの（`session` が null でない）は jj で直に消さず、`claude-deck close <名前>` と `claude-deck gc` で片付ける。jj で消すと claude-deck の記録と食い違う。close は pomesaka が頼んだセッションだけにする。`claude-deck gc --dry-run` で消えるものを先に見る。セッションの無い workspace は `jj workspace forget`
 

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
-import { type ContentCheck, classify, type Facts, filesetOf, githubRepo, type Inventory, type Lookup, type Pr, type RefFact, type RemoteState, type RevisionFact, type Session, type WorkspaceFact } from './inventory'
+import { type ContentCheck, classify, type Facts, filesetOf, githubRepo, type Inventory, type Lookup, type OtherRemoteFact, otherRemotesOf, type Pr, type RefFact, type RemoteState, type RevisionFact, type Verdict, type Session, type WorkspaceFact } from './inventory'
 
 // commit の ID は 40 桁にそろえる（出力は先頭 12 桁）
 const id = (name: string): string => name.padEnd(40, '0')
@@ -34,6 +34,7 @@ type FactsInput = {
   content?: Record<string, ContentCheck>
   inTrunk?: string[]
   trunkNames?: string[]
+  others?: Record<string, OtherRemoteFact[]>
 }
 // 既定では、中身は trunk と違い、PR は 0 件、セッションは無い
 const facts = (input: FactsInput): Facts => {
@@ -53,6 +54,7 @@ const facts = (input: FactsInput): Facts => {
     sessions: input.sessions ?? { kind: 'ok', value: [] },
     prs,
     content,
+    otherRemotes: new Map(Object.entries(input.others ?? {}).map(([name, others]) => [id(name), others])),
   }
 }
 const ok = <T>(value: T): Lookup<T> => ({ kind: 'ok', value })
@@ -63,9 +65,44 @@ const bookmarkVerdict = (inventory: Inventory, name: string) => inventory.bookma
 const workspaceVerdict = (inventory: Inventory, name: string) => inventory.workspaces.find(entry => entry.name === name)?.verdict
 const kinds = (verdict: ReturnType<typeof revisionVerdict>): string[] => {
   if (verdict === undefined) return []
-  if (verdict.status === 'stray') return verdict.notes.map(note => note.by)
-  return verdict.reasons.map(reason => reason.by)
+  switch (verdict.status) {
+    case 'stray':
+    case 'other-remote':
+      return verdict.notes.map(note => note.by)
+    case 'done':
+    case 'active':
+      return verdict.reasons.map(reason => reason.by)
+  }
 }
+
+describe('classify: 別のリモートの履歴の上の作業', () => {
+  const PRIVATE: OtherRemoteFact[] = [{ remote: 'private', pushed: false }]
+  test.each<{ name: string; input: FactsInput; want: Verdict['status'] }>([
+    { name: '別のリモートの上なら、中身が trunk と違っても迷子にしない', input: { revisions: [rev('a')], others: { a: PRIVATE } }, want: 'other-remote' },
+    { name: '中身が trunk と同じでも済みにしない', input: { revisions: [rev('a')], content: { a: SAME }, others: { a: PRIVATE } }, want: 'other-remote' },
+    { name: '生きたセッションから届けば進行中', input: { revisions: [rev('a')], workspaces: [ws('w1', 'a')], sessions: ok([session('w1', 'idle')]), others: { a: PRIVATE } }, want: 'active' },
+    { name: '別のリモートに当たらなければ迷子', input: { revisions: [rev('a')] }, want: 'stray' },
+  ])('revision: $name', ({ input, want }) => {
+    expect(revisionVerdict(classify(facts(input)), 'a')?.status).toBe(want)
+  })
+
+  test('根拠にリモートの名前と push 済みかを出し、bookmark も引き継ぐ', () => {
+    const others: OtherRemoteFact[] = [{ remote: 'private', pushed: true }]
+    const inventory = classify(facts({ revisions: [rev('a')], refs: [local('feat', 'a')], others: { a: others } }))
+    const verdict = revisionVerdict(inventory, 'a')
+    expect(verdict?.status === 'other-remote' ? verdict.remotes : null).toEqual(others)
+    expect(bookmarkVerdict(inventory, 'feat')?.status).toBe('other-remote')
+    expect(inventory.summary.revisions.otherRemote).toBe(1)
+  })
+})
+
+test.each<{ name: string; trunkRemotes: string[]; remotes: string[]; want: string[] }>([
+  { name: 'trunk のリモートと git の疑似リモートを除く', trunkRemotes: ['origin', 'git'], remotes: ['origin', 'private', 'git'], want: ['private'] },
+  { name: 'trunk にリモートが無ければ比べない', trunkRemotes: [], remotes: ['origin', 'private'], want: [] },
+  { name: '別のリモートが無い', trunkRemotes: ['origin'], remotes: ['origin'], want: [] },
+])('otherRemotesOf: $name', ({ trunkRemotes, remotes, want }) => {
+  expect(otherRemotesOf(trunkRemotes, remotes)).toEqual(want)
+})
 
 describe('classify: revision の振り分け', () => {
   test.each<{ name: string; revision: RevisionFact; workspaces: WorkspaceFact[]; inRevisions: boolean; inEmpty: boolean }>([
@@ -295,11 +332,11 @@ describe('classify: 決まり（乱数の Facts）', () => {
     const input = generate(seed)
     const inventory = classify(input)
     const KINDS: ('revisions' | 'bookmarks' | 'workspaces')[] = ['revisions', 'bookmarks', 'workspaces']
-    const STATES: ('done' | 'active' | 'stray')[] = ['done', 'active', 'stray']
+    const STATES: ('done' | 'active' | 'otherRemote' | 'stray')[] = ['done', 'active', 'otherRemote', 'stray']
     for (const kind of KINDS) {
       const entries = inventory[kind]
       for (const status of STATES) {
-        expect(inventory.summary[kind][status]).toBe(entries.filter(entry => entry.verdict.status === status).length)
+        expect(inventory.summary[kind][status]).toBe(entries.filter(entry => entry.verdict.status === (status === 'otherRemote' ? 'other-remote' : status)).length)
       }
     }
     const listed = inventory.revisions.map(entry => entry.commitId)

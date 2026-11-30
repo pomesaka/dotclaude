@@ -48,7 +48,11 @@ export type Facts = {
   sessions: Lookup<Session[]>
   prs: Map<string, Lookup<Pr[]>>
   content: Map<string, ContentCheck>
+  // trunk のリモートとは別のリモート（main@private など）の bookmark の上にあるか、そこへ push 済みの revision
+  otherRemotes: Map<string, OtherRemoteFact[]>
 }
+// pushed は、そのリモートの bookmark の祖先（同じ中身がもうそのリモートにある）か
+export type OtherRemoteFact = { remote: string; pushed: boolean }
 
 // ---- 分類 ----
 
@@ -78,7 +82,12 @@ export type StrayNote =
   | { by: 'working-copy-not-empty' }
   | { by: 'unfinished-work'; revisions: string[] }
   | { by: 'sessions-unknown'; reason: string }
-export type Verdict = { status: 'done'; reasons: DoneReason[] } | { status: 'active'; reasons: ActiveReason[] } | { status: 'stray'; notes: StrayNote[] }
+// other-remote: trunk と別のリモートの履歴の上の作業。公開のリポジトリへ押し出さないよう、push と PR の案にしない
+export type Verdict =
+  | { status: 'done'; reasons: DoneReason[] }
+  | { status: 'active'; reasons: ActiveReason[] }
+  | { status: 'other-remote'; remotes: OtherRemoteFact[]; notes: StrayNote[] }
+  | { status: 'stray'; notes: StrayNote[] }
 
 export type RemoteState = 'synced' | 'differs' | 'gone' | 'untracked'
 export type RevisionEntry = {
@@ -113,7 +122,7 @@ export type WorkspaceEntry = {
   session: { id: string; name: string; alias: string | null; status: string; state: SessionState } | null
   verdict: Verdict
 }
-type Counts = { done: number; active: number; stray: number }
+type Counts = { done: number; active: number; otherRemote: number; stray: number }
 export type Inventory = {
   summary: { revisions: Counts; bookmarks: Counts; workspaces: Counts; emptyRevisions: number }
   sessions: string | null
@@ -177,8 +186,10 @@ export const sessionsByWorkspace = (workspaces: WorkspaceFact[], sessions: Sessi
   return found
 }
 
-const verdictOf = (active: ActiveReason[], done: DoneReason[], notes: StrayNote[]): Verdict => {
+// WHY other-remote を done より先に置く: 済みの案（abandon）でも、別のリモートの履歴の上の作業は「残す」「捨てる」の確かめで扱う
+const verdictOf = (active: ActiveReason[], done: DoneReason[], notes: StrayNote[], others: OtherRemoteFact[] = []): Verdict => {
   if (active.length > 0) return { status: 'active', reasons: active }
+  if (others.length > 0) return { status: 'other-remote', remotes: others, notes }
   if (done.length > 0) return { status: 'done', reasons: done }
   return { status: 'stray', notes }
 }
@@ -239,6 +250,7 @@ const contentNotes = (check: ContentCheck | undefined): { done: DoneReason[]; no
 const count = (verdicts: Verdict[]): Counts => ({
   done: verdicts.filter(verdict => verdict.status === 'done').length,
   active: verdicts.filter(verdict => verdict.status === 'active').length,
+  otherRemote: verdicts.filter(verdict => verdict.status === 'other-remote').length,
   stray: verdicts.filter(verdict => verdict.status === 'stray').length,
 })
 
@@ -302,7 +314,7 @@ export const classify = (facts: Facts): Inventory => {
       notes.push({ by: 'sessions-unknown', reason: facts.sessions.reason })
       done.length = 0
     }
-    const verdict = verdictOf(active, done, notes)
+    const verdict = verdictOf(active, done, notes, facts.otherRemotes.get(revision.commitId) ?? [])
     revisionVerdicts.set(revision.commitId, verdict)
     revisions.push({
       changeId: short(revision.changeId),
@@ -346,10 +358,11 @@ export const classify = (facts: Facts): Inventory => {
     for (const verdict of targetVerdicts) {
       if (verdict?.status === 'active') active.push(...verdict.reasons.filter(reason => reason.by !== 'pr-open'))
     }
-    const contentDone = !local.conflict && targetVerdicts.length > 0 && targetVerdicts.every(verdict => verdict?.status === 'done' && verdict.reasons.some(reason => reason.by === 'content-in-trunk'))
+    const others = targetVerdicts.flatMap(verdict => (verdict?.status === 'other-remote' ? verdict.remotes : []))
+    const contentDone =!local.conflict && targetVerdicts.length > 0 && targetVerdicts.every(verdict => verdict?.status === 'done' && verdict.reasons.some(reason => reason.by === 'content-in-trunk'))
     if (contentDone) done.push({ by: 'content-in-trunk' })
     const lookup = facts.prs.get(local.name)
-    return { name: local.name, targets: local.targets.map(short), inTrunk: inTrunk.has(local.name), remotes, prs: lookup?.kind === 'ok' ? lookup.value : null, verdict: verdictOf(active, done, notes) }
+    return { name: local.name, targets: local.targets.map(short), inTrunk: inTrunk.has(local.name), remotes, prs: lookup?.kind === 'ok' ? lookup.value : null, verdict: verdictOf(active, done, notes, others) }
   })
 
   const workspaces: WorkspaceEntry[] = facts.workspaces.map(workspace => {
@@ -629,20 +642,31 @@ export const collect = async (repo: string, run: Runner, tools: Tools = DEFAULT_
     runJj(run, repo, ['log', '--no-graph', '-r', 'mutable() ~ ::trunk()', '-T', REVISION_TEMPLATE]),
     runJj(run, repo, ['bookmark', 'list', '--all-remotes', '-T', REF_TEMPLATE]),
     runJj(run, repo, ['workspace', 'list', '-T', WORKSPACE_TEMPLATE]),
-    runJj(run, repo, ['log', '--no-graph', '-r', 'trunk()', '-T', 'remote_bookmarks.map(|b| b.name()).join("\\n")']),
+    runJj(run, repo, ['log', '--no-graph', '-r', 'trunk()', '-T', 'remote_bookmarks.map(|b| b.name() ++ "\\t" ++ b.remote()).join("\\n")']),
     runJj(run, repo, ['log', '--no-graph', '-r', '::trunk() & bookmarks()', '-T', 'local_bookmarks.map(|b| b.name()).join("\\n") ++ "\\n"']),
     runJj(run, repo, ['git', 'remote', 'list']),
   ])
-  const trunkNames = trunkOut.split('\n').filter(line => line !== '')
+  const trunkRefs = trunkOut
+    .split('\n')
+    .filter(line => line !== '')
+    .map(line => line.split('\t'))
+  const trunkNames = trunkRefs.map(([name]) => name ?? '')
+  const others = otherRemotesOf(
+    trunkRefs.map(([, remote]) => remote ?? ''),
+    remoteNames(remotesOut),
+  )
   const revisions = parseRevisions(revisionsOut)
   const refs = parseRefs(refsOut)
   const trunkSet = new Set([...trunkNames, ...TRUNK_NAMES])
   const localNames = refs.filter(ref => ref.remote === null && !trunkSet.has(ref.name)).map(ref => ref.name)
-  const [contents, sessions, prs] = await Promise.all([
+  const [contents, sessions, prs, onOthers] = await Promise.all([
     pooled(revisions.filter(revision => !revision.empty), JJ_PARALLEL, async (revision): Promise<[string, ContentCheck]> => [revision.commitId, await contentCheck(run, repo, workspaceRoot, revision)]),
     sessionsOf(run, tools.claudeDeck, defaultRoot),
     prsOf(run, tools.gh, githubRepo(remotesOut), localNames),
+    Promise.all(others.map(remote => otherRemoteFacts(run, repo, remote))),
   ])
+  const otherRemotes = new Map<string, OtherRemoteFact[]>()
+  for (const facts of onOthers) for (const [commitId, fact] of facts) otherRemotes.set(commitId, [...(otherRemotes.get(commitId) ?? []), fact])
   return {
     trunk: { bookmarkNames: [...new Set(trunkNames)] },
     defaultRoot,
@@ -653,7 +677,33 @@ export const collect = async (repo: string, run: Runner, tools: Tools = DEFAULT_
     sessions,
     prs,
     content: new Map(contents),
+    otherRemotes,
   }
+}
+
+// git のリモートの名前の一覧（jj git remote list の 1 列目）
+export const remoteNames = (remotes: string): string[] =>
+  remotes
+    .split('\n')
+    .map(line => line.trim().split(/\s+/)[0] ?? '')
+    .filter(name => name !== '')
+
+// trunk() の bookmark が載っているリモートとは別のリモート。trunk にリモートが無ければ、比べる基準が無いので空
+export const otherRemotesOf = (trunkRemotes: string[], remotes: string[]): string[] => {
+  const trunk = new Set(trunkRemotes.filter(remote => remote !== '' && remote !== 'git'))
+  if (trunk.size === 0) return []
+  return remotes.filter(remote => remote !== 'git' && !trunk.has(remote))
+}
+
+const revsetString = (value: string): string => `"${value.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`
+
+// そのリモートの bookmark の上に積んだか、そのリモートへ push 済みの revision
+const otherRemoteFacts = async (run: Runner, repo: string, remote: string): Promise<[string, OtherRemoteFact][]> => {
+  const heads = `remote_bookmarks(remote=exact:${revsetString(remote)})`
+  const ids = async (revset: string): Promise<Set<string>> =>
+    new Set((await runJj(run, repo, ['log', '--no-graph', '-r', `(mutable() ~ ::trunk()) & (${revset})`, '-T', 'commit_id ++ "\\n"'])).split('\n').filter(line => line !== ''))
+  const [above, pushed] = await Promise.all([ids(`${heads}::`), ids(`::${heads}`)])
+  return [...new Set([...above, ...pushed])].map(commitId => [commitId, { remote, pushed: pushed.has(commitId) }])
 }
 
 if (import.meta.main) {

@@ -70,8 +70,31 @@ const makeFixture = (): Fixture => {
   const localOnly = commitOf('@')
   jj('new', 'main')
 
+  // 2 つ目のリモート private。trunk のリモート（origin）とは別の、非公開の履歴に当たる
+  // - private-base: private にだけある untracked の bookmark（jj の既定で immutable。main@private に当たる）
+  // - priv: private-base の上の、どこにも push していない作業
+  // - pshared: private へ push 済みで track している作業
+  const privateBare = join(dir, 'private.git')
+  sh(dir, 'git', 'init', '-q', '--bare', privateBare)
+  jj('git', 'remote', 'add', 'private', privateBare)
+  jj('new', 'main', '-m', 'private base')
+  writeFileSync(join(repo, 'p.txt'), 'p\n')
+  jj('new', '-m', 'priv')
+  writeFileSync(join(repo, 'p2.txt'), 'p\n')
+  jj('new')
+  jj('git', 'push', '--remote', 'private', '--named', 'private-base=@--')
+  jj('bookmark', 'untrack', 'private-base', '--remote', 'private')
+  jj('bookmark', 'delete', 'private-base')
+  const priv = commitOf('@-')
+  jj('new', 'main', '-m', 'pshared')
+  writeFileSync(join(repo, 'ps.txt'), 'p\n')
+  jj('new')
+  jj('git', 'push', '--remote', 'private', '--named', 'pshared=@-')
+  const pshared = commitOf('@-')
+  jj('new', 'main')
+
   jj('workspace', 'add', '--name', 'w2', '-r', 'main', join(dir, 'w2'))
-  return { dir, repo, bare, ids: { sq, mv, gone, localOnly } }
+  return { dir, repo, bare, ids: { sq, mv, gone, localOnly, priv, pshared } }
 }
 
 type Call = string[]
@@ -105,7 +128,7 @@ describe('collect', () => {
 
   test('revision: trunk に入ったものは出ず、rename は元と先のファイルを持つ', () => {
     const titles = facts.revisions.filter(revision => !revision.empty).map(revision => revision.title)
-    expect(titles.sort()).toEqual(['gone', 'gone 2', 'local only', 'mv', 'sq'])
+    expect(titles.sort()).toEqual(['gone', 'gone 2', 'local only', 'mv', 'priv', 'pshared', 'sq'])
     expect(facts.revisions.find(revision => revision.title === 'mv')?.files.sort()).toEqual(['a.txt', 'b.txt'])
     expect(facts.trunk.bookmarkNames).toContain('main')
   })
@@ -137,6 +160,14 @@ describe('collect', () => {
     expect(facts.defaultRoot).toBe(realpathSync(fixture.repo))
   })
 
+  test.each<{ name: string; key: string; want: { remote: string; pushed: boolean }[] }>([
+    { name: '別のリモートの bookmark の上で、push していない', key: 'priv', want: [{ remote: 'private', pushed: false }] },
+    { name: '別のリモートへ push 済み', key: 'pshared', want: [{ remote: 'private', pushed: true }] },
+    { name: 'trunk のリモート（origin）の上だけ', key: 'mv', want: [] },
+  ])('別のリモート: $name', ({ key, want }) => {
+    expect(facts.otherRemotes.get(fixture.ids[key] ?? '') ?? []).toEqual(want)
+  })
+
   test('origin が GitHub でなければ、gh を呼ばずに unavailable', () => {
     expect(calls.filter(call => call[0] === 'fake-gh')).toEqual([])
     expect([...facts.prs.values()].every(lookup => lookup.kind === 'unavailable')).toBe(true)
@@ -145,7 +176,7 @@ describe('collect', () => {
   test('端から端まで: squash で入った bookmark は done、消えたリモートの bookmark は stray', () => {
     const inventory = classify(facts)
     const verdicts = Object.fromEntries(inventory.bookmarks.map(entry => [entry.name, entry.verdict.status]))
-    expect(verdicts).toEqual({ gone: 'stray', 'local-only': 'stray', sq: 'done' })
+    expect(verdicts).toEqual({ gone: 'stray', 'local-only': 'stray', pshared: 'other-remote', sq: 'done' })
   })
 })
 
@@ -163,8 +194,8 @@ describe('collect: 外のコマンド', () => {
   })
 
   test.each<{ name: string; gh: (argv: string[]) => Ran; want: Record<string, 'ok' | 'unavailable'> }>([
-    { name: '1 つの bookmark だけ失敗', gh: argv => (argv.includes('gone') ? { code: 1, stdout: '', stderr: 'boom' } : noPrs()), want: { gone: 'unavailable', 'local-only': 'ok', sq: 'ok' } },
-    { name: 'gh が無い', gh: () => ({ code: 127, stdout: '', stderr: 'ENOENT' }), want: { gone: 'unavailable', 'local-only': 'unavailable', sq: 'unavailable' } },
+    { name: '1 つの bookmark だけ失敗', gh: argv => (argv.includes('gone') ? { code: 1, stdout: '', stderr: 'boom' } : noPrs()), want: { gone: 'unavailable', 'local-only': 'ok', pshared: 'ok', sq: 'ok' } },
+    { name: 'gh が無い', gh: () => ({ code: 127, stdout: '', stderr: 'ENOENT' }), want: { gone: 'unavailable', 'local-only': 'unavailable', pshared: 'unavailable', sq: 'unavailable' } },
   ])('gh: $name', async ({ gh, want }) => {
     // origin を GitHub の URL に差し替える（fetch はしない）
     sh(fixture.repo, 'jj', 'git', 'remote', 'set-url', 'origin', 'https://github.com/o/r.git')
@@ -173,7 +204,7 @@ describe('collect: 外のコマンド', () => {
       const facts = await collect(fixture.repo, fakeRunner(calls, { gh, deck: noSessions }), TOOLS)
       expect(Object.fromEntries([...facts.prs].map(([name, lookup]) => [name, lookup.kind]))).toEqual(want)
       const ghCalls = calls.filter(call => call[0] === 'fake-gh')
-      expect(ghCalls.map(call => call[call.indexOf('--head') + 1]).sort()).toEqual(['gone', 'local-only', 'sq'])
+      expect(ghCalls.map(call => call[call.indexOf('--head') + 1]).sort()).toEqual(['gone', 'local-only', 'pshared', 'sq'])
       expect(ghCalls[0]).toContain('o/r')
     } finally {
       sh(fixture.repo, 'jj', 'git', 'remote', 'set-url', 'origin', fixture.bare)
