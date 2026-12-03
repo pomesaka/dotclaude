@@ -1,4 +1,4 @@
-figure-docs is adapted from u-ichi/agent-plugins (plugins/figure-docs, commit b7fea2abd602890980106d1fe71406ae29f35718).
+compose-doc is adapted from u-ichi/agent-plugins (plugins/figure-docs, commit b7fea2abd602890980106d1fe71406ae29f35718).
 references/business.html and references/dev.html are copied unchanged. SKILL.md is rewritten from the original.
 
 MIT License

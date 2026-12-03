@@ -1,6 +1,6 @@
 # ブラウザで開くページ（HTML）
 
-`explain`の出す先が「ブラウザ」のときに読む。何を説明するかは`SKILL.md`で決めてあるものとし、ここにはページの作り方だけを書く。
+`explain`の出す先が「ブラウザ」のときに読む。何を説明するかは`compose-doc`の説明の型で決めてあるものとし、ここにはページの作り方だけを書く。
 
 ## ページを作る
 
@@ -8,10 +8,10 @@
 
 | 決めること | 従うスキル |
 |---|---|
-| 資料の組み立て（冒頭の結論、見出しの1文、図の形、要点1行、畳むもの） | `figure-docs` |
+| 資料の組み立て（冒頭の結論、見出しの1文、図の形、要点1行、畳むもの） | `compose-doc` |
 | 色、書体、余白、テーマ、図の描き方の細部 | `artifact-design`（図があるなら`artifact-diagramming`も） |
 
-2つが食い違ったら、組み立ては`figure-docs`を優先する。`artifact-design`だけを読むと、見た目は整っても、表や文章に頼った読みにくいページになる。このスキルから見た目の細部の指示はしない。
+2つが食い違ったら、組み立ては`compose-doc`を優先する。`artifact-design`だけを読むと、見た目は整っても、表や文章に頼った読みにくいページになる。このスキルから見た目の細部の指示はしない。
 
 ローカルで開くので、claude.aiでの公開に関わる部分だけを置き換える。
 
@@ -21,7 +21,7 @@
 - `artifact-design`の「公開前に1回見る」は、検査のスクリプトとheadlessのChromeのスクリーンショットで行う。先に検査を走らせ、挙がった所を直して0件にしてから撮る。検査は、狭い列での折り返し、はみ出し、SVGの文字の重なり、小さい文字、コントラスト、横に並んだ`<details>`、本文を狭く囲んだ幅を、幅1440pxと1920pxの明暗の両テーマで数えて見る。これらは撮った画像を見ても気づけず、人に言われるまで残った。誤検知と判断して直さない項目は、理由を返答に書く。画像では、検査が見ない、札と線の対応と図の読み取りやすさを見る。ブラウザが無い環境なら行わず、チャットの返答に「描画は未確認」と書く
 
   ```bash
-  bun ~/.claude/skills/figure-docs/scripts/check-layout.ts <ページの絶対パス>
+  bun ~/.claude/skills/compose-doc/scripts/check-layout.ts <ページの絶対パス>
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --disable-gpu --hide-scrollbars --virtual-time-budget=5000 --window-size=1280,1600 --screenshot=<ページと同じ場所>/<名前>.png file://<ページの絶対パス>
   ```
 

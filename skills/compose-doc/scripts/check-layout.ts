@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // 説明用のHTMLをheadlessのChromeで描き、読みにくい所を一覧にする。
 //
-//   bun ~/.claude/skills/figure-docs/scripts/check-layout.ts <ページ.html>...
+//   bun ~/.claude/skills/compose-doc/scripts/check-layout.ts <ページ.html>...
 //
 // 画面の幅1440pxと1920px、明るいテーマと暗いテーマの4通りで描き、次を見る。
 // WHY 広い画面だけ: 説明のページはpomesakaがデスクトップのブラウザで見て、スマホではほとんど見ない（pomesakaと確認）。
@@ -88,7 +88,7 @@ export function format(file: string, reports: Report[]): string {
 if (import.meta.main) {
   const files = process.argv.slice(2);
   if (files.length === 0) {
-    console.error("使い方: bun ~/.claude/skills/figure-docs/scripts/check-layout.ts <ページ.html>...");
+    console.error("使い方: bun ~/.claude/skills/compose-doc/scripts/check-layout.ts <ページ.html>...");
     process.exit(2);
   }
   let browser: Browser;

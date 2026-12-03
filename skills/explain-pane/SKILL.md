@@ -10,7 +10,7 @@ allowed-tools: Read, Grep, Glob, mcp__rich__show, Bash(jj *), Bash(gh *), Bash(r
 
 `explain`の入口の1つ。出す先を「pane」に決めてある。
 
-何を説明するか、読み手の前提、説明の順番は、下の`explain`の手順で決める。「出す先を選ぶ」の節は飛ばす。描き方は、その下の`rich.md`に従い、`mcp__rich__show`は`where: "pane"`で呼ぶ。
+中身は、下の`explain`の「中身を組み立てる」のとおり`compose-doc`の説明の型で決める。「出す先を選ぶ」の節は飛ばす。描き方は、その下の`rich.md`に従い、`mcp__rich__show`は`where: "pane"`で呼ぶ。
 
 このファイルに説明の決まりは書かない。直すときは`explain`の側を直す。
 
