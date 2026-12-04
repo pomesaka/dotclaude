@@ -19,6 +19,37 @@ export async function settle(): Promise<void> {
   await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
 }
 
+// 閉じた<details>の中身を測るため、全部を開く。name で排他にしたものは、開くと同じ name のほかが閉じるので、
+// name を data 属性へ退かしてから開く。開いた数を返す
+export function openDetails(): number {
+  const closed = [...document.querySelectorAll("details:not([open])")];
+  for (const d of closed) {
+    if (!(d instanceof HTMLDetailsElement)) continue;
+    d.setAttribute("data-check-layout-closed", "");
+    const name = d.getAttribute("name");
+    if (name !== null) {
+      d.setAttribute("data-check-layout-name", name);
+      d.removeAttribute("name");
+    }
+    d.open = true;
+  }
+  return closed.length;
+}
+
+// openDetails で開いたものを閉じ、退かした name を戻す
+export function closeDetails(): void {
+  for (const d of document.querySelectorAll("details[data-check-layout-closed]")) {
+    if (!(d instanceof HTMLDetailsElement)) continue;
+    d.open = false;
+    d.removeAttribute("data-check-layout-closed");
+    const name = d.getAttribute("data-check-layout-name");
+    if (name !== null) {
+      d.setAttribute("name", name);
+      d.removeAttribute("data-check-layout-name");
+    }
+  }
+}
+
 export function collect(limits: Limits): Finding[] {
   type RGB = [number, number, number];
   type RGBA = [number, number, number, number];
@@ -123,7 +154,8 @@ export function collect(limits: Limits): Finding[] {
     if (ratio < need) add("コントラスト", el, `文字と背景の比が${ratio.toFixed(1)}:1（${need}:1が要る）`);
   }
 
-  // 閉じた<details>の中身は、箱の大きさを持ったまま content-visibility で隠れるので、見えるかで外す
+  // 閉じた<details>の中身は、箱の大きさを持ったまま content-visibility で隠れるので、見えるかで外す。
+  // 中身は、check-layout.ts が openDetails で開いてから、もう一度 collect で測る
   const shown = (el: Element) => el.checkVisibility({ contentVisibilityAuto: false, visibilityProperty: true });
 
   // ---- HTMLの文字 ----
