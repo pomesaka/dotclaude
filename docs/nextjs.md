@@ -18,6 +18,7 @@
 ## ローディング
 
 - **`<Suspense>`のfallbackが出るのは、直接の子がasyncのSCか、`use(promise)`を読むCCのときだけ**。`useState`や`useRouter`だけのCCを包んでも出ない。`useQuery`に`initialData`を渡したCCも、すぐsuccessになるので出ない。asyncのSCを直接の子に置けば、その下のCCが`initialData`を持っていても、SCのawaitの間はfallbackが出る。判断基準は「Suspenseの直接の子はSCかCCか」。
+- **CCの描画の中で作ったPromiseを`use(useMemo(() => fn(), deps))`で読まない**。Suspenseが解けず、fallbackが出続けた（Next.js 15、React 19）。PromiseはSCで作ってpropsで渡すか、読み込みの表示だけが目的なら`useState`と`useEffect`にする。
 - **境界は、データに依る部分だけを囲む**。`loading.tsx`はルートのセグメント全体を包むので、固定のヘッダーや操作のボタンまでSkeletonになる。静的な部分があるページでは、`loading.tsx`を置かず、`page.tsx`をasyncでない関数にし、取得を子のasync SCに出して`<Suspense fallback={<Skeleton />}>`で包む。
 - **Skeletonは、データが来るまで決まらない部分（一覧、本文、利用者ごとの値）だけを置き換える**。ボタン、ラベル、タイトルは実物を出す。実際の中身の形（カード、一覧の構造）をまね、高さを揃えて、切り替えで位置が動かないようにする。Skeletonは対応するコンポーネントと同じファイルに置く。
 - モックアップでは`setTimeout`で待ち時間を作り、Skeletonが出るところまで見せる。

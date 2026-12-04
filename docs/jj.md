@@ -17,6 +17,7 @@
 - **`--`の後ろのパスは、gitと違ってfilesetの式として読まれる**: `(`、`)`、空白、`|`、`&`を含むパス（Next.jsのroute groupの`app/(app)/...`など）は`Failed to parse fileset: Syntax error`で落ちるので、`jj diff -r @ -- '"apps/acme/app/(app)/x.tsx"'`のように二重に引用する。ふつうのパスでも動く
 - ファイルの名前を変えるコマンド（`git mv`に当たるもの）は無い。`mv`で動かせば、次のjjのコマンドで取り込まれる
 - **`.gitignore`にパスを足しても、追跡中のファイルは外れない**: `jj file untrack <path>`で外す。`untrack`はignoredなファイルしか受け付けず、`.gitignore`に書く前に走らせると`error: ... is not ignored`で失敗するので、`.gitignore`が先
+- **プロジェクトの`.claude/settings.json`で`Edit(**/.git/**)`をdenyにしていると、Claude Codeのサンドボックスでjjが動かない**（2026-09に確認。今の版では未検証）: denyはサンドボックスの書き込みの禁止にも足され、`.git/objects`への書き込みが`EPERM`になる。jjはほぼ全部のコマンドがスナップショットで`.git`に書く。直すなら、denyを`Edit(**/.git/hooks/**)`と`Edit(**/.git/config)`に絞る。直せないリポジトリでは、jjとgitの書き込みは利用者に`!`で打ってもらい、Claudeは`git status`、`git diff`、`git log`で読む
 
 ## PR作成
 
@@ -36,6 +37,8 @@ PRを積むときは、向き先を1つ前のブランチにして作り、す�
 ## PR を push した後、別件を始める前に `jj new` する
 
 `@`がpush済みのPRのコミットのまま無関係なファイルを編集すると、編集はそのコミットに入り、次の`jj git push`でPRに混ざる。pushの後、別件を始める前に`jj new`し、新しい作業を始める前に`jj log`で、`@`がpush済みのPRのコミットでないかを見る。同じPRを追記で更新するなら、そのコミットに入ってよい（`/update-pr`）。
+
+`jj git push --named <name>=@`の直後に`jj squash`すると、`@`（PRのコミット）を親へ潰す。積んだPRなら、下のPRのコミットに入る。`jj new`の後なら`@`は子なので、逆にsquashしないとbookmarkに入らない。`jj log --limit 2`で`@`にbookmarkが付いているかを見てから、squashするかを決める。
 
 混ざったときの分け方は、次の節にある。
 
@@ -66,6 +69,8 @@ jj abandon <混ざったコミットのID>
 
 - fetchの前に気づいたら、`jj rebase -s <積みの根> -d main`で載せ直す。衝突は起きず、下のコミットが`(empty)`で残るので、`jj abandon`する
 - 下がmerge commitでマージされたときは、下のコミットが`main`の祖先になるので、`jj rebase -s <積みの根> -d main`だけで済む。下のbookmarkが手元から消えていたら、マージされている。rebaseの途中でも、pushの前に`jj log -r '<積みの根>-'`が`main`の祖先になっていないかを見る
+
+積んでいないPRが`main`と衝突したときも、`main`をマージするコミットを足さず、`main`の上にrebaseしてforce pushする（pomesakaの指示）。マージのコミットは履歴を読みにくくするためだ。force pushは自分たちが作ったPRのブランチにだけ使い、`main`と他人のブランチには使わない。
 
 ## 衝突を解くときの操作と印
 
@@ -143,6 +148,8 @@ jj bookmark set <name> -r <残すほう>
 ```
 
 ほかのセッションが同じリポジトリでrebaseする環境では、編集を作業コピーにだけ置いたまま長く持たない。区切りごとに`jj st`で取り込ませ、自分の変更IDを控えておけば、staleになっても編集はjjの記録の中にあり、ファイルを退避せずに変更IDで追える。
+
+作業コピーがstaleの間は、`jj new`も`jj describe`も失敗する。出力を捨てていると失敗に気づかず、その後の編集が前の変更に入って分かれる。jjの出力は捨てずに読む。
 
 `The working copy is stale`と出たら`jj workspace update-stale`を走らせる。`update-stale`は、まだ取り込まれていない編集を分かれた片方のコミットに入れ、作業コピーを空のほうへ切り替えて、ディスク上のファイルを親の中身に戻すことがある。出力が`Working copy now at: <change>/2 … (divergent) (empty)`なら、これが起きている。親で変わったファイルが自分の編集と重ならなくても起きた（jj 0.37.0、2026-11に確認）。編集はjjの中で取り戻す。`jj log`で`(divergent)`を探し、編集の入ったほうへ`jj edit <コミットのID>`で移り、`jj rebase -r @ -d main`で正しい親へ載せ直す。`update-stale`で古いoperation logの状態に飛び、`main`が古いrevisionを指して見えるときも、`jj op log`をたどるより同じ手順のほうが早い。bookmarkに`(ahead by N commits, behind by N commits)`と出たら、ふつうの`jj git push`でリモートを合わせる（`--allow-backwards`は要らない）。
 

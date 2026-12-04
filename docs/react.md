@@ -9,8 +9,9 @@
 - **Container/Presenterに分ける**。データの取得、mutation、状態はContainerとカスタムフックに置き、Presenter（View）はpropsを受けて表示するだけにする。Viewが`useState`、`useMutation`、非同期の処理を持っていたら、フックへ移す。
 - **1つのファイルからexportするコンポーネントは1つ、フックも1つ**。Skeletonと、hookを閉じ込めるための内側のコンポーネントは同じファイルに置いてよい。Skeletonを`<Suspense fallback>`のために同じファイルからexportするかは、そのプロジェクトで実装する側が決める。
 - **フックが返す関数はドメインの動詞で名付け（`selectFile`、`generate`）、Viewのpropsは`on`で始める**。Containerが`onSubmit={generate}`と対応づける。
+- **イベントハンドラはJSXの属性にアロー関数で書かず、コンポーネントの本体で`const onPeriodChange = (e: ChangeEvent<HTMLSelectElement>) => ...`と名前を付けて定義し、`onChange={onPeriodChange}`で渡す**（pomesakaの指示）。1行で済むハンドラも切り出す。JSXが長くなると画面の構造が読みにくくなるためだ。
 - **`role`をpropの名前にしない**。Biomeの`useValidAriaRole`が反応するので、`variant`、`sender`、`kind`を使う。
-- **通常のデータ取得はReact QueryかServer Component（SC）で行う**。`useEffect`は外部との同期（ブラウザのAPI、ナビゲーション）に限る。`useEffect`で取得してよいのは、ストリーム（EventSource）や、接続と一体の初回の取得だけで、そのときは1つのeffectに順に書き、cleanupで止める。fetchとEventSourceを別のeffectに分けると、fetchが終わっても依存が変わらないので、EventSourceのeffectは走らない。
+- **通常のデータ取得はReact QueryかServer Component（SC）で行う**。`useEffect`は外部との同期（ブラウザのAPI、ナビゲーション）に限る。`useEffect`で取得してよいのは、ストリーム（EventSource）や、接続と一体の初回の取得だけで、そのときは1つのeffectに順に書き、cleanupで止める。fetchとEventSourceを別のeffectに分けると、fetchが終わっても依存が変わらないので、EventSourceのeffectは走らない。`useEffect`の直前には、何をきっかけに走り、なぜ描画の外で行うかを1〜2行のコメントで書く。理由が無いと、要らない副作用と区別できない。
 - **アプリに1つしか無い状態（テーマ、言語、認証）は、モジュールのstoreと`useSyncExternalStore`で持つ**。`useState`のフックを複数の場所から呼ぶと別々のstateになり、片方の更新がもう片方に届かない。Contextは、アプリ全体で1つならProviderが増えるだけになる。元の値がDOMにあるとき（`<html>`のクラス）は、キャッシュを持たずにDOMを直接読み、`window`のイベントで知らせる。
 - **フォームは`useActionState`と`<form action>`で書き、pendingは`useActionState`の3つめの戻り値から取る**。`useFormStatus`は`<form>`の子でしか読めず（formを描くコンポーネント自身では常に`pending: false`）、間にコンポーネントが増える。使うのは、formの中に独立した送信の領域が複数あるとき、深い入れ子でpendingを読みたいとき、Server Actionでない素の`<form action="...">`を扱うときに限る。
 - **二重送信は、`disabled`でなく、送信のきっかけを描画しないことで防ぐ**。送信中は専用のUI（スピナーのカード）だけを出し、ボタンやドロップゾーンを描かない。`disabled`は、入り口（ボタン、ドロップ、ショートカット）が増えたときに付け忘れる。
@@ -41,6 +42,9 @@
 ## 実際に踏んだ罠
 
 - **`useActionState`のdispatchを`<form action>`の外（onClickのハンドラ）から直接呼ぶと、`isPending`が立たない**（React 19.2で確認）。actionは実行され、型検査も通る。`startTransition(() => dispatch(data))`で包み、pendingは`useTransition`の`isPending`から取る。Fileを含む構造化したデータを渡すときなど、form actionにできない場面で起きる。
+- **`useEffect`で非同期の処理（ストリーム、AsyncGenerator）を始めて`.then()`で状態を確定させるときは、cleanupで`cancelled = true`を立て、`.then()`の先頭で`if (cancelled) return`する**。StrictModeの開発時の2回目の実行で1回目が止められ、空の結果で完了の処理が走る。
+- **`useCallback`と`useEffect`の依存には、プリミティブか、Reactが同一性を保証する値（setter、ref、`useQueryClient()`）だけを入れる**。描画のたびに作られる値（`keyFactory(x)`の結果、配列やobjectのリテラル）を入れると、それを依存に持つ親のeffectが毎回走って無限ループになり、画面では値が止まったように見える。依存に識別子でない式があれば疑う。
+- **Conformの`getInputProps(meta, { type: "checkbox" })`を制御したチェックボックスに使うときは、返り値から`defaultChecked`を分割代入で外してからspreadし、`checked`を渡す**。両方を渡すと、Reactがcontrolledとuncontrolledの混在として警告する。フォームのリセットは、`key`の変化を見てローカルのstateを初期値に戻す。
 - **Enterで送信するinputは、`e.nativeEvent.isComposing`を確かめる**。IMEの変換を確定するEnterでも`onKeyDown`が走る。Reactの合成イベントには`isComposing`が無い。
 - **保存中に`<input disabled={isSaving}>`にすると、フォーカスを持つ要素がdisabledになった時点でblurが起き、`onBlur`のcommitがもう一度走る**。Escapeでの取り消しや、保存の後のアンマウントでも起きる。`if (isSaving) return`の再入のガードと、意図して閉じる直前に立てる`suppressBlurRef`の2つで防ぐ。
 - **Radix UIの`DropdownMenu`を`Dialog`の中で使うときは`modal={false}`を付ける**。既定では透明なオーバーレイが作られ、メニューを開いた後のクリックがそこに当たって、Dialogの`onPointerDownOutside`が走り、Dialogが閉じる。`onPointerDownOutside`で`role`を見て除く方法は効かない（イベントの対象が、roleを持たないオーバーレイになる）。

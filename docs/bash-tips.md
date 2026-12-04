@@ -52,3 +52,7 @@ Bash ツールのコマンドは利用者のシェル（zsh）で動く。zsh �
 ## 一時スクリプトは、ワークスペースのルートで走らせない
 
 Playwrightなどの一時スクリプトをワークスペースのルートで`bun run`すると、スクリプトの`import`が解決できず、`bun add playwright`が要ることになり、`package.json`が書き換わる。一時スクリプトはscratchpadに置いて`bun /path/to/script.mjs`か`node /path/to/script.mjs`で走らせる。bunで依存が要るなら、scratchpadに`package.json`（`{"name":"tmp","type":"module"}`）を作り、そこで`bun add`する。
+
+## `rg`の`-r`は再帰でなく置換
+
+`rg -rn 'pat'`は、一致した文字列を`n`に置き換えて出し、`rg -rL 'pat'`は一致しないファイルの一覧でなく、`pat`を`L`に置き換えた全件を出す。どちらもエラーにならないので、結果を読み違える。`rg`は既定で再帰するので、行番号は`-n`だけを付ける。一致しないファイルは`--files-without-match`、件数は`-c`で出す。

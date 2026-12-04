@@ -16,6 +16,7 @@
 ## 色とトークン
 
 - **同じCSSプロパティに効くユーティリティを、1つの要素に重ねない**（`bg-*`どうし、`border-*`どうし、`p-0`と`pb-*`）。勝つのはクラスの並び順でなく、生成されたCSSの順になる（Tailwind v4）。CVAでは、色を`theme`のvariantに置かず、`{ variant: "default", theme: "primary" }`のcompound variantに置く。文字列の連結（`${BASE} border-green`）なら、ベースの定数から色を抜き、状態ごとに排他で足す。`p-0`は`pt-0`などに分けてから`pb-*`を足す。失敗してもエラーは出ず、`ring-*`のような別のプロパティだけが効いて、選択の状態が弱いだけに見える。疑ったら`getComputedStyle(el).borderColor`を測る。
+- **新しいデザインのtokenは、`style={{ backgroundColor: 'var(--x)' }}`で直に参照せず、`@theme`に登録してユーティリティのクラスとして使う**。クラスに揃えると、hover、dark、透明度の指定も同じ書き方で書ける。
 - **`--accent`は、`--muted`と見分けられる値にする**。`bg-muted`の領域で`hover:bg-accent`を使うと、2つが近い値のときにホバーの変化が見えない。Tailwind v4では、既定値として`accent`と`muted`に同じかほぼ同じ値が入っていることがある。Lightでは`--accent`を暗く（muted 95.5%に対して91%）、Darkでは明るくする（16%に対して23%）。
 - **コンポーネントに`dark:`のクラスがあるなら、トークンの設計を直す**。LightとDarkの切り替えはトークンの定義（`globals.css`）だけで済ませ、コンポーネントは意味のトークン（`text-destructive`、`bg-accent`）だけを参照する。`dark:text-blue-300`のような直書きは、そのトークンのDarkの値が合っていないことを表すので、Darkの側の明度と彩度を直して`dark:`を消す。
 - **操作の要素のトークン（`--primary`、`--secondary`、`--destructive`）を、レイアウトの背景に使わない**。表のヘッダーやセクションの区切りには`bg-muted`、`card`、`background`を使う。判断基準は「ここにボタンを置いても違和感がないか」。
