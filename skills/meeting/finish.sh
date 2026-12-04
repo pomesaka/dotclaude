@@ -1,22 +1,24 @@
 #!/usr/bin/env bash
 # 会議の後の仕上げで、議事録とボードが外に出せる形になっているかを確かめる。直さずに、引っかかった所を出すだけ。
 #
-#   finish.sh <議事録.md> <ボード.board.json>
+#   finish.sh <議事録.md> [<ボード.board.json>]
+#
+# ボードを使わない置き場では、議事録だけを渡す。ボードの確かめを飛ばす。
 #
 # 引っかかる所が無ければ「仕上がっている」と出して 0 で終わる。あれば、その行を出して 1 で終わる。
 # 議題を消すか、どう言い換えるか、推したことをどう確かめるかは判断が要るので、ここではしない（SKILL.md の「5. 仕上げ」）。
 # WHY スクリプトにする: 注記の消し忘れや相対の日付を目で探すと、毎回どこかを見落として、pomesaka に言われてから直していた
 set -uo pipefail
 
-if [ "$#" -ne 2 ]; then
-  echo "使い方: finish.sh <議事録.md> <ボード.board.json>" >&2
+if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
+  echo "使い方: finish.sh <議事録.md> [<ボード.board.json>]" >&2
   exit 2
 fi
 minutes=$1
-board=$2
+board=${2:-}
 xwb=${XWB:-$HOME/github.com/pomesaka/xwhiteboard/bin/xwb}
 
-for f in "$minutes" "$board"; do
+for f in "$minutes" ${board:+"$board"}; do
   if [ ! -f "$f" ]; then
     echo "ファイルが無い: $f" >&2
     exit 2
@@ -54,6 +56,15 @@ words='温度感|肌感|腹落ち|解像度'
 if hits=$(rg -n "$words" "$minutes"); then
   report "議事録に言い換える語がある"
   echo "$hits"
+fi
+
+if [ -z "$board" ]; then
+  if [ "$problems" -gt 0 ]; then
+    printf '\n%s 種類の引っかかりがある\n' "$problems"
+    exit 1
+  fi
+  echo "仕上がっている"
+  exit 0
 fi
 
 # ボードの崩れと書き方
