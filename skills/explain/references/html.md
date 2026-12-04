@@ -22,10 +22,12 @@
 
   ```bash
   bun ~/.claude/skills/compose-doc/scripts/check-layout.ts <ページの絶対パス>
-  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --disable-gpu --hide-scrollbars --virtual-time-budget=5000 --window-size=1280,1600 --screenshot=<ページと同じ場所>/<名前>.png file://<ページの絶対パス>
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --user-data-dir="$(mktemp -d)" --disable-gpu --hide-scrollbars --virtual-time-budget=5000 --window-size=1280,1600 --screenshot=<ページと同じ場所>/<名前>.png file://<ページの絶対パス>
   ```
 
   `--virtual-time-budget`は、Webフォントが読み込まれるまで撮るのを待たせる。無いと代わりのフォントで撮られ、幅の違いで文字が切れて見える
+
+  `--user-data-dir`は、ふだんのプロファイルを使わずに起動させる。無いと、ふだんのプロファイルで起動し、Webアプリの導入などが走る
 
 - `~/.claude/tmp/explain/<内容を表す短い英数字とハイフン>.html`に書き、`open`で開く
 

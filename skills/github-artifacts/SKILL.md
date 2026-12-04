@@ -18,7 +18,7 @@ issue の artifact は、issue にぶら下げる文書・HTML・リンク。iss
 2. **pane の幅で見る**: headless の Chrome で、幅 760 px のスクショを撮って Read で見る。崩れていたら直す。1280 px で撮ると、pane の幅で起きる折り返しやカードの割れが見えない
 
    ```bash
-   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --disable-gpu --hide-scrollbars --window-size=760,2400 --screenshot=<ページと同じ場所>/<名前>.png file://<ページの絶対パス>
+   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new --user-data-dir="$(mktemp -d)" --disable-gpu --hide-scrollbars --window-size=760,2400 --screenshot=<ページと同じ場所>/<名前>.png file://<ページの絶対パス>
    ```
 
 3. **上げる**: ページに悪用できる弱点か、作った相手への評価が書かれていれば、先に利用者へ聞く（`~/.claude/docs/working-rules.md`の「そのほか」）。`gh issue artifact create <issue> '<HTML の絶対パス>#<名前>'`。`#<名前>` が pane の見出しになる。省くとファイル名になる
