@@ -152,6 +152,7 @@ const DENIED: { name: string; command: string; why: string }[] = [
   { name: 'ホームの直下を一部の glob で移す', command: 'mv ~/D* /tmp/', why: 'everything matching "D*" in your home directory' },
   // 目印を囲まないヒアドキュメントで、シェルが書き換える字。字ごとに 1 行
   { name: 'ヒアドキュメントの中のバッククォート', command: 'cat > a.md <<EOF\nrun `ls`\nEOF', why: "contains a backquote. The shell would run backquotes and $( ) as commands and turn \\\\ into \\. Write <<'EOF' instead." },
+  { name: 'ファイルに書く中身は、シェルを通さずに Write で書くよう案内する', command: 'cat > a.md <<EOF\nrun `ls`\nEOF', why: 'To put text into a file, use the Write tool instead of the shell.' },
   { name: 'ヒアドキュメントの中の $(', command: 'cat > a.md <<EOF\n$(date)\nEOF', why: "contains $(. The shell would run backquotes and $( ) as commands and turn \\\\ into \\. Write <<'EOF' instead." },
   { name: 'ヒアドキュメントの中の $((', command: 'cat > a.md <<EOF\n$((1+2))\nEOF', why: "Write <<'EOF' instead." },
   { name: 'ヒアドキュメントの中の \\\\', command: 'cat > a.ts <<EOF\nconst a = "a\\\\b"\nEOF', why: 'contains a backslash' },

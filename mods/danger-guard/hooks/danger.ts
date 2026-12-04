@@ -285,12 +285,13 @@ export const dangersOf = (command: string, place: Place): Danger[] => {
   // コメントに書いた危険なコマンドの形で、編集そのものが止まった（2026-10-11）
   // WHY 目印を囲まないヒアドキュメントを止める: 中身のバッククォートと $( がコマンドとして実行され、バックスラッシュが 1 段減る。
   // マークダウンのインラインコードが欠け、テストの入力のエスケープが崩れた。文書（bash-tips.md）に書いても守られなかった
+  // WHY Write を案内する: 書き換わるのは、ファイルの中身をシェルに通して書くからで、Write なら目印の囲み方を考えずに済む
   for (const heredoc of heredocsOf(command)) {
     const rewritten = heredoc.isQuoted ? null : rewrittenIn(heredoc.body)
     if (rewritten !== null) {
       const quoted = `<<${heredoc.isIndented ? '-' : ''}'${heredoc.tag}'`
       return deny(
-        `danger-guard blocked this command: the here-document <<${heredoc.isIndented ? '-' : ''}${heredoc.tag} has no quotes around its delimiter, and its body contains ${rewritten}. The shell would run backquotes and $( ) as commands and turn \\\\ into \\. Write ${quoted} instead. To insert a value, build it outside the here-document, or keep only $NAME in the body.`,
+        `danger-guard blocked this command: the here-document <<${heredoc.isIndented ? '-' : ''}${heredoc.tag} has no quotes around its delimiter, and its body contains ${rewritten}. The shell would run backquotes and $( ) as commands and turn \\\\ into \\. Write ${quoted} instead. To insert a value, build it outside the here-document, or keep only $NAME in the body. To put text into a file, use the Write tool instead of the shell.`,
       )
     }
   }
