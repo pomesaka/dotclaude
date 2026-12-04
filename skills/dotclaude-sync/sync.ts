@@ -8,11 +8,12 @@
 // WHY 記録の形は Mod の関数で読む: 書く側と読む側で形を 1 か所に寄せる
 import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 
 import { type Entry, formatEntry, LEDGER_DIR, parseEntries } from '../../mods/dotclaude-ledger/hooks/ledger'
 import { candidatesText, foldEvents, parseEvents, RETRO_DIR } from '../../mods/retro/hooks/candidates'
 import { growthNotice } from '../curate-docs/growth'
+import { describeName, loadCommonWords, privateNames, repoPathOf, screenMessage } from './names'
 
 // リポジトリの直下。このファイルは skills/dotclaude-sync/ にある。~/.claude/skills のリンクから呼ばれても実体で数える
 const root = dirname(dirname(dirname(realpathSync(import.meta.path))))
@@ -50,6 +51,9 @@ const ledgerFiles = (): string[] => {
 }
 
 const entries = (): Entry[] => ledgerFiles().flatMap(path => parseEntries(readFileSync(path, 'utf8')))
+
+// 一般の語の辞書。macOS に入っている
+const DICTIONARY = '/usr/share/dict/words'
 
 const writerOf = (entry: Entry): string => (entry.agentId === undefined ? `session=${entry.session}` : `session=${entry.session} agent=${entry.agentId}`)
 
@@ -146,21 +150,6 @@ const check = (): boolean => {
   return isClean
 }
 
-// 記録にある、ほかのプロジェクトの名前（github.com/<組織>/<リポジトリ> の 2 つ）とセッションの ID。
-// WHY メッセージから止める: 記録の cwd と why を材料に WHY を書くので、名前を書き写しやすい
-const privateWords = (): string[] => {
-  const ownOwner = root.match(/github\.com\/([^/]+)\//)?.[1]
-  const words = new Set<string>()
-  for (const entry of entries()) {
-    words.add(entry.session)
-    if (entry.cwd.startsWith(root)) continue
-    const repo = entry.cwd.match(/github\.com\/([^/]+)\/([^/]+)/)
-    const names = repo === null ? [entry.cwd.slice(entry.cwd.lastIndexOf('/') + 1)] : [repo[1] ?? '', repo[2] ?? '']
-    for (const name of names) if (name.length >= 4 && name !== ownOwner) words.add(name)
-  }
-  return [...words]
-}
-
 const commit = (args: string[]): void => {
   const at = args.indexOf('-F')
   const messageFile = at === -1 ? undefined : args[at + 1]
@@ -168,8 +157,11 @@ const commit = (args: string[]): void => {
   if (messageFile === undefined || paths.length === 0) throw new Error('usage: bun sync.ts commit -F <message file> <path…>')
   const message = readFileSync(messageFile, 'utf8')
   if (!/^Co-Authored-By: /m.test(message)) throw new Error('メッセージの末尾に、システムが渡した帰属の行（Co-Authored-By と Claude-Session）を入れる')
-  const leaked = privateWords().filter(word => message.toLowerCase().includes(word.toLowerCase()))
-  if (leaked.length > 0) throw new Error(`メッセージに、記録にあるプロジェクトの名前かセッションの ID が入っています: ${leaked.join(', ')}。「ある案件で」のように書き直す`)
+  // WHY メッセージから止める: 記録の cwd と why を材料に WHY を書くので、名前を書き写しやすい
+  const records = ledgerFiles().flatMap(path => parseEntries(readFileSync(path, 'utf8')).map(entry => ({ ledger: basename(path), session: entry.session, cwd: entry.cwd })))
+  const { blocked, warned } = screenMessage(message, privateNames(records, root, cwd => repoPathOf(cwd, existsSync)), loadCommonWords(DICTIONARY))
+  if (warned.length > 0) console.error(`警告: メッセージに、記録のディレクトリ名と同じ一般の語があります。案件の名前として書いていないかを確かめる:\n${warned.map(name => `  - ${describeName(name)}`).join('\n')}`)
+  if (blocked.length > 0) throw new Error(`メッセージに、記録にあるプロジェクトの名前かセッションの ID が入っています:\n${blocked.map(name => `  - ${describeName(name)}`).join('\n')}\n「ある案件で」のように書き直す`)
   process.stdout.write(must(['jj', 'commit', ...paths, '-m', message]))
 }
 
