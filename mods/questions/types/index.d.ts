@@ -22,7 +22,7 @@ export type FollowedSession = {
   label: string
 }
 
-// 届けられなかった答え。持ち主のセッションが、次に始まるか見回ったときに受け取る
+// 束ねる側の pane で押され、持ち主がまだ受け取っていない答え。持ち主のセッションが、次に始まるか見回ったときに受け取る
 export type QueuedAnswer = {
   // 持ち主のセッションでの番号（Q3 の 3）
   id: number
@@ -31,11 +31,11 @@ export type QueuedAnswer = {
 }
 
 // 束ねたセッション 1 つ分の保留。持ち主のセッションが $.store に書いた一覧を、読んで写したもの。
-// 写しなので、この Mod は書き換えない。答えは持ち主のセッションへ送り、持ち主が印を付ける
+// 写しなので、この Mod は書き換えない。答えは届け待ちとして置き、持ち主が受け取って印を付ける
 export type OthersQuestions = {
   session: FollowedSession
   questions: OpenQuestion[]
-  // 持ち主が止まっていて、まだ届いていない答え
+  // 持ち主がまだ受け取っていない答え
   queued: QueuedAnswer[]
 }
 

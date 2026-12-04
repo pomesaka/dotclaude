@@ -93,27 +93,31 @@ test('unfollow_session で外すと、相手の保留は pane から消える。
   await ui.unmount()
 })
 
-test('束ねた側で押した答えは、保留を足したセッションにだけ届く。届いた側が外すと、束ねた側の pane からも消える', async ($, on) => {
+test('束ねた側で押した答えは、届け待ちに置き、保留を足したセッションが受け取って Mod の文として Claude に送る。届いた側が外すと、束ねた側の pane からも消える', async ($, on) => {
   const seen = world(on, { stored: { 'qs:s1': [MINE], 'qs:s2': [THEIRS], ...FOLLOWED } })
   await $.session.start(START)
   const pm = await $.ui.mount(questionsPane)
 
   await pm.press({ key: 'other-s2-3-0' })
-  expect(seen.sentTo).toHaveLength(1)
-  expect(seen.sentTo[0]?.to).toContain('s2')
-  expect(seen.sentTo[0]?.text).toBe(ANSWER)
+  // ほかのセッションのメッセージとしては送らない。持ち主に「ほかのセッション経由の承認」として読まれるため
+  expect(seen.sentTo).toEqual([])
+  expect(seen.store.get('ans:s2:3')).toEqual({ option: '50 件' })
   // 束ねた側の Claude には、何も送らない。自分の保留にも印を付けない
   expect(seen.submitted).toEqual([])
   expect(seen.store.get('qs:s1')).toEqual([MINE])
-  expect(seen.toasts.at(-1)).toBe('実装 の Q3 に答えを送りました')
+  expect(seen.toasts.at(-1)).toBe('実装 の Q3 の答えを届け待ちにしました。そのセッションのターンが終わったとき（止まっていれば再開したとき）に届きます')
+  expect(await pm.find({ type: 'Text', text: /^届け待ち$/ })).toBeDefined()
+  expect(await pm.find({ type: 'Text', text: /^● 50 件$/ })).toBeDefined()
   // 持ち主の一覧は、束ねた側が書かない
   expect(seen.store.get('qs:s2')).toEqual([THEIRS])
   await pm.unmount()
 
-  // ここから担当のセッション。届いた配達は、そのまま Claude に渡し、自分の保留に印を付ける
+  // ここから担当のセッション。開始で受け取り（見回りの経路は別のテスト）、自分の保留に印を付けて、Mod の文として送る
   seen.be('s2')
-  const received = await $.session.receive({ ...PEER, text: seen.sentTo[0]?.text ?? '' })
-  expect(received.text).toBe(ANSWER)
+  await $.session.start(START)
+  expect(seen.submitted).toEqual([ANSWER])
+  expect(seen.asUser).toEqual([])
+  expect(seen.store.has('ans:s2:3')).toBe(false)
   expect(seen.store.get('qs:s2')).toEqual([{ ...THEIRS, answer: '50 件' }])
   await $.tool.call({ tool: RESOLVE, id: 3 })
 
@@ -126,53 +130,55 @@ test('束ねた側で押した答えは、保留を足したセッションに�
   await again.unmount()
 })
 
-test('持ち主が答えに印を付けると、束ねた側の pane にも送信済の印が出る', async ($, on) => {
-  world(on, { stored: { 'qs:s2': [{ ...THEIRS, answer: '50 件' }], ...FOLLOWED } })
-  await $.session.start(START)
-  const ui = await $.ui.mount(questionsPane)
-
-  expect(await ui.find({ type: 'Text', text: /^● 50 件$/ })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /^送信済$/ })).toBeDefined()
-  await ui.unmount()
-})
-
-type PeerInput = { agentId?: string; text?: string }
-
-const RECEIVED: { name: string; input: PeerInput; isMarked: boolean }[] = [
-  { name: '自分の保留への答えには、印を付ける', input: {}, isMarked: true },
-  { name: 'サブエージェントあての配達には、印を付けない', input: { agentId: 'a1' }, isMarked: false },
-  { name: '選択肢に無い答えには、印を付けない', input: { text: '【保留への回答】Q3 上限は何件か: 10 件' }, isMarked: false },
-  { name: '関係の無いメッセージには、印を付けない', input: { text: 'テストが通りました' }, isMarked: false },
+type Shown = { 送信済: boolean; 届け待ち: boolean }
+const MARK_NAMES: (keyof Shown)[] = ['送信済', '届け待ち']
+const MARKS: { name: string; answer: string | null; queued: string | null; chosen: string | null; shown: Shown }[] = [
+  { name: '答えも届け待ちも無ければ、印も ● も無い', answer: null, queued: null, chosen: null, shown: { 送信済: false, 届け待ち: false } },
+  { name: '持ち主が受け取った答えには、送信済', answer: '50 件', queued: null, chosen: '50 件', shown: { 送信済: true, 届け待ち: false } },
+  { name: '届け待ちには、届け待ち', answer: null, queued: '50 件', chosen: '50 件', shown: { 送信済: false, 届け待ち: true } },
+  {
+    name: '受け取った後に別の答えを置いたら、届け待ちの答えに ● と届け待ち',
+    answer: '100 件',
+    queued: '50 件',
+    chosen: '50 件',
+    shown: { 送信済: false, 届け待ち: true },
+  },
 ]
 
-for (const one of RECEIVED) {
-  test(`届いた配達: ${one.name}。配達はそのまま渡す`, async ($, on) => {
-    const seen = world(on, { stored: { 'qs:s2': [THEIRS] } })
-    seen.be('s2')
+for (const one of MARKS) {
+  test(`束ねた側の pane の印: ${one.name}`, async ($, on) => {
+    const queued = one.queued === null ? {} : { 'ans:s2:3': { option: one.queued } }
+    world(on, { stored: { 'qs:s2': [{ ...THEIRS, answer: one.answer }], ...queued, ...FOLLOWED } })
     await $.session.start(START)
+    const ui = await $.ui.mount(questionsPane)
 
-    const input = { ...PEER, ...one.input }
-    const received = await $.session.receive(input)
-    expect(received.text).toBe(input.text)
-    expect(seen.store.get('qs:s2')).toEqual([{ ...THEIRS, answer: one.isMarked ? '50 件' : null }])
-    expect(seen.submitted).toEqual([])
+    for (const option of THEIRS.options) {
+      const mark = option === one.chosen ? '●' : '○'
+      expect(await ui.find({ type: 'Text', text: new RegExp(`^${mark} ${option}$`) })).toBeDefined()
+    }
+    for (const mark of MARK_NAMES) {
+      expect((await ui.find({ type: 'Text', text: new RegExp(`^${mark}$`) })) !== undefined).toBe(one.shown[mark])
+    }
+    await ui.unmount()
   })
 }
 
-test('相手が止まっていたら、答えを $.store に残し、相手が始まったときに届ける', async ($, on) => {
-  const seen = world(on, { stored: { 'qs:s2': [THEIRS], ...FOLLOWED }, stopped: ['s2'] })
-  await $.session.start(START)
-  const pm = await $.ui.mount(questionsPane)
-
-  await pm.press({ key: 'other-s2-3-0' })
-  expect(seen.store.get('ans:s2:3')).toEqual({ option: '50 件' })
-  expect(seen.toasts.at(-1)).toBe('実装 は止まっています。Q3 の答えは、そのセッションが再開したときに届きます')
-  expect(await pm.find({ type: 'Text', text: /^再開時に届ける$/ })).toBeDefined()
-  expect(await pm.find({ type: 'Text', text: /^● 50 件$/ })).toBeDefined()
-  await pm.unmount()
-
+test('ほかのセッションからのメッセージは、答えの文でも保留に印を付けない。そのまま渡す', async ($, on) => {
+  const seen = world(on, { stored: { 'qs:s2': [THEIRS] } })
   seen.be('s2')
   await $.session.start(START)
+
+  const received = await $.session.receive(PEER)
+  expect(received.text).toBe(ANSWER)
+  expect(seen.store.get('qs:s2')).toEqual([THEIRS])
+  expect(seen.submitted).toEqual([])
+})
+
+test('止まっていたセッションは、始まったときに自分あての届け待ちを受け取る', async ($, on) => {
+  const seen = world(on, { stored: { 'qs:s2': [THEIRS], 'ans:s2:3': { option: '50 件' } } })
+  seen.be('s2')
+  await $.session.start(START)
+
   expect(seen.submitted).toEqual([ANSWER])
   expect(seen.store.has('ans:s2:3')).toBe(false)
   expect(seen.store.get('qs:s2')).toEqual([{ ...THEIRS, answer: '50 件' }])
@@ -187,17 +193,24 @@ test('届け待ちの答えが外した保留あてなら、送らずに消す',
   expect(seen.store.has('ans:s2:3')).toBe(false)
 })
 
-test('届け待ちの答えを送れなかったら、$.store に戻して知らせる', async ($, on) => {
-  const seen = world(on, { stored: { 'qs:s2': [THEIRS], 'ans:s2:3': { option: '50 件' } }, dropsSubmit: true })
-  seen.be('s2')
-  await $.session.start(START)
-  // 送れなかった後の始末は、送る処理を待たずに走る。pane を描いて、それが済むのを待つ
-  await settle($)
+const HELD: { name: string; given: { dropsSubmit?: boolean; failsSubmit?: boolean } }[] = [
+  { name: 'ほかの hook が止めた', given: { dropsSubmit: true } },
+  { name: '送る処理が失敗した', given: { failsSubmit: true } },
+]
 
-  expect(seen.store.get('ans:s2:3')).toEqual({ option: '50 件' })
-  expect(seen.store.get('qs:s2')).toEqual([THEIRS])
-  expect(seen.toasts.at(-1)).toBe('Q3 の答えを受け取れませんでした。このセッションを開き直すと、もう一度受け取ります')
-})
+for (const one of HELD) {
+  test(`届け待ちの答えを送れなかったら、$.store に戻して知らせる: ${one.name}`, async ($, on) => {
+    const seen = world(on, { stored: { 'qs:s2': [THEIRS], 'ans:s2:3': { option: '50 件' } }, ...one.given })
+    seen.be('s2')
+    await $.session.start(START)
+    // 送れなかった後の始末は、送る処理を待たずに走る。pane を描いて、それが済むのを待つ
+    await settle($)
+
+    expect(seen.store.get('ans:s2:3')).toEqual({ option: '50 件' })
+    expect(seen.store.get('qs:s2')).toEqual([THEIRS])
+    expect(seen.toasts.at(-1)).toBe('Q3 の答えを受け取れませんでした。このセッションを開き直すと、もう一度受け取ります')
+  })
+}
 
 test('ほかのセッションあての届け待ちには触れない', async ($, on) => {
   const seen = world(on, { stored: { 'qs:s1': [{ ...THEIRS }], 'ans:s2:3': { option: '50 件' } } })
@@ -245,17 +258,6 @@ test('持ち主は、見回りのたびに自分あての届け待ちを受け�
   expect(seen.store.has('ans:s2:3')).toBe(false)
 })
 
-test('send が失敗しても、答えを $.store に残す', async ($, on) => {
-  const seen = world(on, { stored: { 'qs:s2': [THEIRS], ...FOLLOWED }, failsSend: true })
-  await $.session.start(START)
-  const pm = await $.ui.mount(questionsPane)
-
-  await pm.press({ key: 'other-s2-3-1' })
-  expect(seen.store.get('ans:s2:3')).toEqual({ option: '100 件' })
-  expect(await pm.find({ type: 'Text', text: /^再開時に届ける$/ })).toBeDefined()
-  await pm.unmount()
-})
-
 test('受け取れずに戻した答えは、見回りでは受け取り直さない', async ($, on) => {
   const seen = world(on, { stored: { 'qs:s2': [THEIRS], 'ans:s2:3': { option: '50 件' } }, dropsSubmit: true })
   seen.be('s2')
@@ -268,14 +270,31 @@ test('受け取れずに戻した答えは、見回りでは受け取り直さ�
   expect(seen.store.get('ans:s2:3')).toEqual({ option: '50 件' })
 })
 
-test('届け待ちの後に答え直して届いたら、古い届け待ちは消す', async ($, on) => {
+test('受け取れずに戻した後に、束ねた側が別の答えに答え直すと、次の見回りで受け取り直す', async ($, on) => {
+  const seen = world(on, { stored: { 'qs:s2': [THEIRS], 'ans:s2:3': { option: '50 件' } }, dropsSubmit: true })
+  seen.be('s2')
+  await $.session.start(START)
+  await settle($)
+  expect(seen.store.get('ans:s2:3')).toEqual({ option: '50 件' })
+
+  // 束ねた側が答え直した。止めていた hook は、もう止めない
+  seen.store.set('ans:s2:3', { option: '100 件' })
+  seen.allowSubmit()
+  seen.tick()
+  await settle($)
+  expect(seen.submitted).toEqual(['【保留への回答】Q3 上限は何件か: 100 件（仮置きのまま）'])
+  expect(seen.store.has('ans:s2:3')).toBe(false)
+})
+
+test('持ち主が受け取る前に答え直すと、届け待ちを新しい答えで置き換える', async ($, on) => {
   const seen = world(on, { stored: { 'qs:s2': [THEIRS], 'ans:s2:3': { option: '100 件' }, ...FOLLOWED } })
   await $.session.start(START)
   const pm = await $.ui.mount(questionsPane)
 
   await pm.press({ key: 'other-s2-3-0' })
-  expect(seen.store.has('ans:s2:3')).toBe(false)
-  expect(await pm.find({ type: 'Text', text: /^再開時に届ける$/ })).toBeUndefined()
+  expect(seen.store.get('ans:s2:3')).toEqual({ option: '50 件' })
+  expect(await pm.find({ type: 'Text', text: /^● 50 件$/ })).toBeDefined()
+  expect(await pm.find({ type: 'Text', text: /^届け待ち$/ })).toBeDefined()
   await pm.unmount()
 })
 

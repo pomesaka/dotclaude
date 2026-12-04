@@ -52,12 +52,10 @@ export type Given = {
   agentStatus?: 'running' | 'completed'
   // 相談用のエージェントの会話。無ければ、最初の依頼と説明だけ
   talk?: { role: 'user' | 'assistant'; text: string }[]
-  // 止まっているセッションの ID。そのセッションあての session.send は届かない
-  stopped?: string[]
-  // true は、ほかのセッションへの session.send が失敗する（reject）
-  failsSend?: boolean
   // true は、Claude へ送る文を、ほかの hook が止める（drop）
   dropsSubmit?: boolean
+  // true は、Claude へ送る文が失敗する（reject）
+  failsSubmit?: boolean
 }
 
 // world が立てるエージェントの ID
@@ -90,6 +88,11 @@ export const world = (on: On, given: Given = {}) => {
   // いま待っている見回りの周期を終わらせる関数。null は、待っている周期が無い
   let release: (() => void) | null = null
   // 時間を見回りの 1 周期ぶん進める。タイマーの関数が 1 回走る
+  // dropsSubmit で止めていた送信を、ここから通す
+  let isSubmitAllowed = false
+  const allowSubmit = (): void => {
+    isSubmitAllowed = true
+  }
   const tick = (): void => {
     const go = release
     release = null
@@ -141,7 +144,8 @@ export const world = (on: On, given: Given = {}) => {
     return { isFilled: true }
   })
   on('prompt.submit', (_$, e) => {
-    if (given.dropsSubmit === true) return { drop: 'held by another hook' }
+    if (given.dropsSubmit === true && !isSubmitAllowed) return { drop: 'held by another hook' }
+    if (given.failsSubmit === true) throw new Error('submit failed')
     submitted.push(e.text)
     if (e.origin.kind === 'plugin' && e.origin.asUser === true) asUser.push(e.text)
     return { text: e.text }
@@ -176,8 +180,6 @@ export const world = (on: On, given: Given = {}) => {
   on('session.send', (_$, e) => {
     sent.push(e.text)
     sentTo.push({ to: e.to, text: e.text })
-    if (given.failsSend === true && e.to !== AGENT) throw new Error('socket closed')
-    if (given.stopped?.some(id => e.to.includes(id))) return { isDelivered: false as const, reason: 'not running' }
     return { isDelivered: true as const }
   })
   // 待ち時間と見回りは、テストのあいだ終わらない
@@ -195,5 +197,5 @@ export const world = (on: On, given: Given = {}) => {
     const { Text } = $.ui.resolve(e)
     return <Text>BELOW</Text>
   })
-  return { ...seen, evict, be, tick }
+  return { ...seen, evict, be, tick, allowSubmit }
 }

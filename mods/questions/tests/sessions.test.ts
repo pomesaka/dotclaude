@@ -8,7 +8,6 @@ import {
   queuedAnswerOf,
   queuedIdOf,
   queuedKey,
-  receivedAnswerOf,
   withFollowed,
   withoutFollowed,
 } from '../hooks/sessions'
@@ -73,32 +72,6 @@ test('withoutFollowed: その ID だけを外す', async () => {
 
 const Q3: OpenQuestion = { id: 3, question: '上限は何件か', detail: '', options: ['50 件', '100 件'], assumed: '100 件', answer: null }
 const Q13: OpenQuestion = { id: 13, question: '上限は何件か', detail: '', options: ['5 件', '50 件'], assumed: '5 件', answer: null }
-
-const RECEIVED: { name: string; text: string; list: OpenQuestion[]; found: { id: number; option: string } | null }[] = [
-  { name: '答えの文だけ', text: '【保留への回答】Q3 上限は何件か: 50 件', list: [Q3], found: { id: 3, option: '50 件' } },
-  { name: '仮置きのまま', text: '【保留への回答】Q3 上限は何件か: 100 件（仮置きのまま）', list: [Q3], found: { id: 3, option: '100 件' } },
-  { name: '枠の行の後ろの行', text: 'Another session sent a message:\n  【保留への回答】Q3 上限は何件か: 50 件  ', list: [Q3], found: { id: 3, option: '50 件' } },
-  { name: '同じ行の枠の後ろ', text: '[from s1] 【保留への回答】Q3 上限は何件か: 50 件', list: [Q3], found: { id: 3, option: '50 件' } },
-  { name: 'Q13 の答えを Q3 と取り違えない', text: '【保留への回答】Q13 上限は何件か: 50 件', list: [Q3, Q13], found: { id: 13, option: '50 件' } },
-  { name: '選択肢に無い答え', text: '【保留への回答】Q3 上限は何件か: 10 件', list: [Q3], found: null },
-  { name: '一覧に無い番号', text: '【保留への回答】Q4 上限は何件か: 50 件', list: [Q3], found: null },
-  { name: '問いの文が違う', text: '【保留への回答】Q3 名前をどうするか: 50 件', list: [Q3], found: null },
-  { name: '答えの後ろに文が続く', text: '【保留への回答】Q3 上限は何件か: 50 件 にして、あと…', list: [Q3], found: null },
-  { name: '関係の無い文', text: 'テストが通りました', list: [Q3], found: null },
-  {
-    name: '問いと選択肢に「: 」がある',
-    text: '【保留への回答】Q5 a: b: c: d',
-    list: [{ ...Q3, id: 5, question: 'a: b', options: ['c: d', 'd'], assumed: 'd' }],
-    found: { id: 5, option: 'c: d' },
-  },
-]
-
-for (const one of RECEIVED) {
-  test(`receivedAnswerOf: ${one.name}`, async () => {
-    const found = receivedAnswerOf(one.text, one.list)
-    expect(found === null ? null : { id: found.question.id, option: found.option }).toEqual(one.found)
-  })
-}
 
 const QUEUED: { name: string; stored: unknown; option: string | null }[] = [
   { name: '選択肢', stored: { option: '50 件' }, option: '50 件' },

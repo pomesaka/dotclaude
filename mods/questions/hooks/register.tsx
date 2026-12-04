@@ -44,7 +44,6 @@ import {
   queuedAnswerOf,
   queuedIdOf,
   queuedKey,
-  receivedAnswerOf,
   withFollowed,
   withoutFollowed,
 } from './sessions'
@@ -106,20 +105,20 @@ const QUEUED_MAX = 100
 // WHY 見回る: ほかのセッションが $.store に書いても、この Mod に知らせる出来事が無い
 const REFRESH_MS = 5_000
 let refreshTimer: { cancel: () => void } | null = null
-// 受け取れずに $.store へ戻した届け待ちのキー。見回りでは受け取り直さない。
+// 受け取れずに $.store へ戻した届け待ちのキーと、そのときの答え。同じ答えのままなら、見回りでは受け取り直さない。
 // WHY: 止めた hook が同じ文を止め続けると、見回りのたびに送って toast を出し続ける。
+// WHY 答えまで覚える: 束ねる側で答え直すと、同じキーが新しい答えで上書きされる。キーだけで外すと、その答えが開き直すまで届かない。
 // モジュール変数なので、セッションを開き直すか Mod を読み直すと、もう一度受け取る
-const heldQueued = new Set<string>()
+const heldQueued = new Map<string, string>()
 // 自分あての届け待ちを受け取っている最中か。
 // WHY 1 本に絞る: セッションの開始と見回りが重なると、同じキーを 2 つが読んで、同じ答えを 2 度送る
 let isDraining = false
-const ANSWER_SENT = (session: FollowedSession, question: OpenQuestion): string => `${session.label} の ${labelOf(question)} に答えを送りました`
 const ANSWER_QUEUED = (session: FollowedSession, question: OpenQuestion): string =>
-  `${session.label} は止まっています。${labelOf(question)} の答えは、そのセッションが再開したときに届きます`
+  `${session.label} の ${labelOf(question)} の答えを届け待ちにしました。そのセッションのターンが終わったとき（止まっていれば再開したとき）に届きます`
 const ANSWER_HELD = (question: OpenQuestion): string => `${labelOf(question)} の答えを受け取れませんでした。このセッションを開き直すと、もう一度受け取ります`
 // 届け待ちの保留に付ける印
-const QUEUED_MARK = '再開時に届ける'
-// ほかのセッションの保留の行で、右の印（再開時に届ける、送信済）に空けておく幅
+const QUEUED_MARK = '届け待ち'
+// ほかのセッションの保留の行で、右の印（届け待ち、送信済）に空けておく幅
 const MARK_COLUMNS = 16
 
 // Claude が、利用者の決めることを一覧に残すためのツールと、決まった保留を外すためのツール
@@ -222,14 +221,15 @@ const saveQueued = async ($: EngineInterface, key: string, option: string): Prom
   for (const stale of keys.slice(0, Math.max(0, keys.length - QUEUED_MAX))) await $.store.delete(stale)
 }
 
-// ほかのセッションから届いた答えを、自分の保留に受け取る。答えの印を付け、Claude に送る。
+// ほかのセッションの pane で押された答えを、自分の保留に受け取る。答えの印を付け、Claude に送る。
 // WHY asUser で送らない: 答えは別のセッションの pane で押されたもので、このセッションの利用者が打った文と確かめられない。
 // Claude には「questions の Mod が送った文」として届く。SESSION_CONTEXT が、それも利用者の答えだと説明している。
-// 送れなかったら、印を戻し、key に届け待ちとして戻す
+// ターンの最中でも drop にはならない。submit は、セッションがアイドルになるのを待ってから届く（エンジンの型定義の $.prompt.submit の説明）。
+// 送れなかったら（ほかの hook が止めたか、submit が失敗した）、印を戻し、key に届け待ちとして戻す
 const receiveQueued = async ($: EngineInterface, question: OpenQuestion, option: string, key: string): Promise<void> => {
   await saveQuestions($, withAnswer(await loadQuestions($), question.id, option))
   const hold = async (): Promise<void> => {
-    heldQueued.add(key)
+    heldQueued.set(key, option)
     await saveQuestions($, withAnswer(await loadQuestions($), question.id, question.answer))
     await saveQueued($, key, option)
     $.ui.toast(ANSWER_HELD(question), { timeoutMs: 8_000 })
@@ -251,10 +251,13 @@ const drainQueued = async ($: EngineInterface): Promise<void> => {
     const me = await $.session.id()
     const mine = (await $.store.keys()).flatMap(key => {
       const id = queuedIdOf(key, me)
-      return id === null || heldQueued.has(key) ? [] : [{ key, id }]
+      return id === null ? [] : [{ key, id }]
     })
     for (const one of mine) {
-      const action = queuedAction(one.id, queuedAnswerOf(await $.store.get(one.key)), await loadQuestions($))
+      const option = queuedAnswerOf(await $.store.get(one.key))
+      if (option !== null && heldQueued.get(one.key) === option) continue
+      heldQueued.delete(one.key)
+      const action = queuedAction(one.id, option, await loadQuestions($))
       await $.store.delete(one.key)
       if (action !== 'discard') await receiveQueued($, action.deliver, action.option, one.key)
     }
@@ -286,21 +289,15 @@ const patrol = async ($: EngineInterface): Promise<void> => {
   await refreshOthers($)
 }
 
-// 束ねたセッションの保留に、利用者が pane で答えた。答えを、保留を足したセッションへ送る。
+// 束ねたセッションの保留に、利用者が pane で答えた。答えを、届け待ちとして $.store に置く。
+// 持ち主は、見回り（動いていれば 5 秒以内）か次の開始で受け取り、自分の保留の答えとして Claude に送る（receiveQueued）。
+// 持ち主がターンの最中なら、Claude に届くのはそのターンが終わってから。
 // 束ねる側の Claude には送らず、持ち主の一覧も書かない（決まりは sessions.ts の頭）。
-// 届かなければ（止まっている、閉じている）、届け待ちとして $.store に置く。持ち主は、次に始まるか見回ったときに受け取る
+// WHY $.session.send で送らない: 持ち主の Claude には「ほかのセッションからのメッセージ」として届き、
+// ほかのセッション経由の承認として扱われて、利用者の決定として反映されなかった（2026-12-05）。
+// 届け待ちにすれば、持ち主の Claude には、自分の pane の答えと同じ「questions の Mod が送った文」として届く
 const answerOther = async ($: EngineInterface, session: FollowedSession, question: OpenQuestion, option: string): Promise<void> => {
-  const key = queuedKey(session.sessionId, question.id)
-  // WHY 例外を捨てる: 送れなかった理由は、どれでも届け待ちに回すことで扱いが同じ。toast で、届け待ちにしたことを知らせる
-  const sent = await $.session.send({ to: { sessionId: session.sessionId }, text: answerMessage(question, option) }).catch(() => null)
-  if (sent !== null && sent.isDelivered) {
-    // 前に届けられなかった答えが残っていれば、古い答えなので消す。残すと、持ち主の再開で古い答えも届く
-    await $.store.delete(key)
-    await refreshOthers($)
-    $.ui.toast(ANSWER_SENT(session, question))
-    return
-  }
-  await saveQueued($, key, option)
+  await saveQueued($, queuedKey(session.sessionId, question.id), option)
   await refreshOthers($)
   $.ui.toast(ANSWER_QUEUED(session, question), { timeoutMs: 8_000 })
 }
@@ -569,18 +566,6 @@ export const register: Register = on => {
     await refreshOthers($)
     return { result: `Stopped following ${parsed.sessionId}.` }
   }).catch(($, e, next) => (next.called ? next(e) : { deny: `unfollow_session failed: ${next.error.message}` }))
-
-  // ほかのセッションの pane で押された答えが、配達で届いた。自分の保留に答えの印を付ける。配達は、そのまま Claude に渡す。
-  // WHY 配達を取り上げない: 束ねる側の Claude が、答えの文に指示を書き足して送ることもある。取り上げると、書き足した文が消える。
-  // 答えの文は配達の本文にそのまま入っているので、Claude は自分の pane で押されたときと同じ文を読む。
-  // WHY サブエージェントあては見ない: 保留を足して答えを受け取るのは、メインの会話
-  on('session.receive', async ($, e, next) => {
-    if (e.agentId !== undefined) return next(e)
-    const list = await loadQuestions($)
-    const found = receivedAnswerOf(e.text, list)
-    if (found !== null) await saveQuestions($, withAnswer(list, found.question.id, found.option))
-    return next(e)
-  }).catch((_$, e, next) => next(e))
 
   // Claude が、保留の中身を読み直す
   on('tool.call', { tool: LIST_TOOL }, async $ => ({ result: JSON.stringify(await loadQuestions($)) })).catch(($, e, next) =>
