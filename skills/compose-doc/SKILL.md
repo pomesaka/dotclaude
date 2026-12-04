@@ -2,7 +2,7 @@
 name: compose-doc
 description: 人（利用者本人を含む）に読ませる資料を、読み手と読む時点から型を決めて組み立てる。型はピラミッド、説明、台本、台帳、一覧の5つ。組み立ては図を中心にし、言いたいことごとに1文を決め、図の形を選んで先に描き、文章は図ごとの要点1行にする。事業の図112種と開発の図38種の見本を持つ。
 when_to_use: 報告、判断を仰ぐ資料、上申、会議の手元メモ、現状のまとめ、不具合や宿題の一覧、事業の資料（企画、市場調査、計画）、開発の説明（設計、PRの説明、障害の報告、移行の計画）を作るとき。explainの説明やxwbのボードで、資料の型と図の形を決めるとき。1〜2文で済む答えには使わない。
-allowed-tools: Read, Grep, Bash(bun ~/.claude/skills/compose-doc/scripts/check-layout.ts:*)
+allowed-tools: Read, Grep, Write, Bash(bun ~/.claude/skills/compose-doc/scripts/render.ts:*), Bash(bun ~/.claude/skills/compose-doc/scripts/check-layout.ts:*)
 ---
 
 # 資料の組み立て
@@ -75,7 +75,8 @@ PRの本文の読み手は、レビューする人だけでなく、後でその
 
 | 出す先 | 描き方 |
 |---|---|
-| ブラウザのページ（`explain-html`、資料のHTML） | `explain`の`references/html.md`に従い、ローカルのHTMLのファイルに書く。図はsvgで埋め込む。数の図は`dataviz`、図は`artifact-diagramming`のスキルを先に読む |
+| ブラウザのページ（資料のHTML） | HTMLと文章は自分で書かない。型のファイルの「部品」の節にある部品でデータ（JSON）を書き、`bun ~/.claude/skills/compose-doc/scripts/render.ts <資料>.json`に渡す。`render.ts`が同じ名前の.htmlを書き、check-layoutの検査まで走らせる。部品の欄と字数の上限は`scripts/doc.ts`にある。字数で止まったら、句に縮めるか、列か部品を分ける。部品が足りなくて文章を書きたくなったら、文章で書かず、`render.ts`に部品を足す |
+| ブラウザのページ（`explain-html`の説明） | `explain`の`references/html.md`に従い、ローカルのHTMLのファイルに書く。図はsvgで埋め込む。数の図は`dataviz`、図は`artifact-diagramming`のスキルを先に読む |
 | 会話の中、pane（`explain-inline`、`explain-pane`） | `mcp__rich__show`の`cards`と`diagram`。描けない形（斜めの線、軸のある図）が要るなら、ブラウザのページに変える |
 | xwbのボード | 付箋、図形と矢印、ガント、SVG。どれにするかは`xwb`のスキルの表で決める |
 | Markdown（PR、issue、リポジトリや手元の文書） | 見本にMermaidの行がある図はMermaidで書く。差分で読め、直しやすい。描けない形が要るなら、HTMLのページにする |
@@ -158,5 +159,5 @@ PRの本文の読み手は、レビューする人だけでなく、後でその
 - 外に渡す資料（顧客、取引先、社外の人が読むもの）は、会話を知らないサブエージェントに、冒頭に書いた読み手として読ませる。説明なしに使った語と、冒頭だけでは分からない点を挙げさせ、本文を直す。書き手だけが知っている前提は、書いた本人が読み返しても見つからない。渡すのは資料だけにし、書いた経緯や意図は渡さない
 - 図の中の数の合計を、題、要点、ほかのページの同じ数と突き合わせる。同じ量は1つの計算から出し、古い計算を資料に残さない
 - 要点の1行は、その図から読めることだけにする。図から読めない主張は、図に足すか要点から外す
-- 画面に出して見る。HTMLは`bun ~/.claude/skills/compose-doc/scripts/check-layout.ts <ページ>`で、狭い列での折り返し、はみ出し、文字の重なり、小さい文字、コントラストを検査して0件にしてから、headlessのChromeで画像に撮る（`explain`の`references/html.md`）。xwbは`xwb shot`で見る。画像では、札と線の対応と図の読み取りやすさを確かめる
+- 画面に出して見る。HTMLは`bun ~/.claude/skills/compose-doc/scripts/check-layout.ts <ページ>`（`render.ts`で組んだページは`render.ts`が走らせる）で、狭い列での折り返し、はみ出し、文字の重なり、小さい文字、コントラストを検査して0件にしてから、headlessのChromeで画像に撮る（`explain`の`references/html.md`）。xwbは`xwb shot`で見る。画像では、札と線の対応と図の読み取りやすさを確かめる
 - 既にある資料に足すときは、同じ話の章を書き換える。ページを足すのは新しい話のときだけにする。足し続けると、読み手が今の結論を探せなくなる
