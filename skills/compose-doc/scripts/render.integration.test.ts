@@ -4,10 +4,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Browser, chromium } from "playwright-core";
 import { checkPage } from "./check-layout";
-import { parseDoc } from "./doc";
-import { type Deps, main, renderHtml } from "./render";
+import { type Doc, parseDoc } from "./doc";
+import { answerText, copyStatus, type Deps, main, renderHtml } from "./render";
 
 const fixtures = join(import.meta.dir, "fixtures", "render");
+const docOf = (input: unknown): Doc => {
+  const r = parseDoc(input);
+  if (!r.ok) throw new Error(r.errors.join("\n"));
+  return r.doc;
+};
 const script = join(import.meta.dir, "render.ts");
 let browser: Browser;
 let dir: string;
@@ -119,4 +124,66 @@ describe("main の検査とChromeの起動", () => {
     };
     expect(await main([src()], deps)).toBe(2);
   });
+});
+
+describe("decide の回答をコピー", () => {
+  // WHY writeText を差し替えて渡った字を見る。本物のクリップボードは権限を許す設定が要り、file:// での効き方は確かめていない（2026-12-05）
+  const CLIPBOARD = {
+    ok: "window.__copied=null;Object.defineProperty(navigator,'clipboard',{value:{writeText:(t)=>{window.__copied=t;return Promise.resolve()}}})",
+    reject: "Object.defineProperty(navigator,'clipboard',{value:{writeText:()=>Promise.reject(new Error('denied'))}})",
+    none: "Object.defineProperty(navigator,'clipboard',{value:undefined})",
+  };
+  const dec = (qs: [string, string[]][]) => ({ type: "decide", items: qs.map(([q, options]) => ({ q, options, pick: options[0] })) });
+  const docJson = {
+    kind: "script",
+    title: "`移行`の判断",
+    lead: "結論",
+    sections: [
+      { id: "a", head: "部品A", blocks: [dec([["方式", ["段階", "一括"]], ["日", ["月", "火"]]])] },
+      { id: "b", head: "部品B", blocks: [dec([["方式", ["段階", "一括"]], ["`期限`", ["今週", "来週"]]])] },
+    ],
+  };
+  const open = async (init: string) => {
+    const out = join(dir, "decide.html");
+    writeFileSync(out, renderHtml(docOf(docJson)));
+    const page = await browser.newPage();
+    await page.addInitScript(init);
+    await page.goto(`file://${out}`);
+    return page;
+  };
+
+  test("押した部品の問いだけが、見える字でクリップボードに入る。ほかの部品の選択は変わらない", async () => {
+    const page = await open(CLIPBOARD.ok);
+    const a = page.locator("#a [data-decide-block]");
+    const b = page.locator("#b [data-decide-block]");
+    await a.locator('input[value="一括"]').check();
+    await b.locator('input[value="一括"]').check();
+    await b.locator('input[value="段階"]').check();
+    expect(await a.locator('input[value="一括"]').isChecked()).toBe(true);
+    await b.locator("[data-copy]").click();
+    await page.waitForFunction("window.__copied !== null");
+    expect(await page.evaluate("window.__copied")).toBe(answerText("移行の判断", [{ q: "方式", picked: "段階" }, { q: "期限", picked: null }]));
+    expect(await b.locator("[data-status-line]").textContent()).toBe(copyStatus(true, 1));
+    expect(await b.locator("[data-fallback]").isHidden()).toBe(true);
+    expect(await a.locator("[data-status-line]").textContent()).toBe("");
+    await page.close();
+  }, 30_000);
+
+  test.each([
+    ["clipboard が無い", CLIPBOARD.none],
+    ["writeText が失敗する", CLIPBOARD.reject],
+  ])("%s と、欄にテキストを出して全部を選び、失敗の文を出す", async (_, init) => {
+    const page = await open(init);
+    const a = page.locator("#a [data-decide-block]");
+    await a.locator('input[value="段階"]').check();
+    await a.locator('input[value="火"]').check();
+    await a.locator("[data-copy]").click();
+    const fb = a.locator("[data-fallback]");
+    await fb.waitFor({ state: "visible" });
+    const want = answerText("移行の判断", [{ q: "方式", picked: "段階" }, { q: "日", picked: "火" }]);
+    expect(await fb.inputValue()).toBe(want);
+    expect(await fb.evaluate((el: HTMLTextAreaElement) => [el.selectionStart, el.selectionEnd])).toEqual([0, want.length]);
+    expect(await a.locator("[data-status-line]").textContent()).toBe(copyStatus(false, 0));
+    await page.close();
+  }, 30_000);
 });

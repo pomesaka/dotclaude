@@ -148,19 +148,68 @@ const md = (day: number) => {
   return `${d.getUTCMonth() + 1}/${d.getUTCDate()}`;
 };
 
-function decide(t: TextRender, b: DecideBlock): string {
-  const rows = b.items.map((i) => {
+/**
+ * 決めてほしいことへの答えを、チャットに貼り戻す1つのテキストにする。
+ * WHY ページの中のスクリプトにも toString で本体を埋め込み、ブラウザとテストで同じ関数を使う。
+ * そのため、この関数の外の名前（import、定数）を中で使わない。
+ * 引き継ぐ決まり（explain の question.html）: どのページへの回答かと、問いごとの名前と答えが入ること
+ */
+export function answerText(page: string, answers: readonly { q: string; picked: string | null }[]): string {
+  const lines = [`【${page} への回答】`];
+  answers.forEach((a, i) => {
+    lines.push(`${i + 1}. ${a.q}: ${a.picked === null ? "未回答" : a.picked}`);
+  });
+  return lines.join("\n");
+}
+
+/** コピーの後に状態の行に出す文。answerText と同じく、ページのスクリプトに本体を埋め込む。失敗の文は未回答の数を使わない */
+export function copyStatus(copied: boolean, unanswered: number): string {
+  if (!copied) return "コピーできませんでした。下の欄を選んで写してください。";
+  return unanswered > 0 ? `コピーしました。未回答が ${unanswered} 件あります。` : "コピーしました。チャットに貼り付けてください。";
+}
+
+/** at は資料の中で一意な部品の名前。ラジオの組の name に使い、部品をまたいで組が混ざらないようにする */
+function decide(t: TextRender, b: DecideBlock, at: string): string {
+  const rows = b.items.map((i, n) => {
     const options = i.options
       .map((op) => {
         const pick = op === i.pick;
-        return `<span class="opt"${pick ? " data-pick" : ""}><span class="box"></span>${t.html(op)}${pick ? '<span class="pickt">推す</span>' : ""}</span>`;
+        return `<label class="opt"${pick ? " data-pick" : ""}><input type="radio" name="${escapeHtml(`${at}-${n}`)}" value="${escapeHtml(t.shown(op))}">${t.html(op)}${pick ? '<span class="pickt">推す</span>' : ""}</label>`;
       })
       .join("");
     const due = i.due === undefined ? "<td></td>" : `<td class="due" data-due>${md(i.due)}まで</td>`;
-    return `<tr><td>${t.html(i.q)}</td><td><div class="opts">${options}</div></td>${due}</tr>`;
+    return `<tr data-q="${escapeHtml(t.shown(i.q))}"><td id="${escapeHtml(`${at}-${n}-q`)}">${t.html(i.q)}</td><td><div class="opts" role="radiogroup" aria-labelledby="${escapeHtml(`${at}-${n}-q`)}">${options}</div></td>${due}</tr>`;
   });
-  return `<div class="tw"><table class="decide" data-decide><tbody>${rows.join("")}</tbody></table></div>`;
+  // 手で写す欄は、コピーできない環境でだけ出す（question.html の決まり）
+  return `<div class="dcd" data-decide-block><div class="tw"><table class="decide" data-decide><tbody>${rows.join("")}</tbody></table></div><div class="dact"><button type="button" data-copy>回答をコピー</button><span data-status-line role="status"></span></div><textarea data-fallback readonly rows="4" aria-label="回答のテキスト" hidden></textarea></div>`;
 }
+
+/** decide の部品を動かすスクリプト。decide のある資料にだけ入れる */
+const DECIDE_SCRIPT = `<script>
+${answerText.toString()}
+${copyStatus.toString()}
+document.querySelectorAll("[data-decide-block]").forEach(function (blk) {
+  var btn = blk.querySelector("[data-copy]"), line = blk.querySelector("[data-status-line]"), fb = blk.querySelector("[data-fallback]");
+  var rows = Array.prototype.slice.call(blk.querySelectorAll("tr[data-q]"));
+  function fallback(text, left) {
+    fb.value = text; fb.hidden = false; fb.select();
+    line.textContent = copyStatus(false, left);
+  }
+  btn.addEventListener("click", function () {
+    var answers = rows.map(function (r) {
+      var c = r.querySelector("input[type=radio]:checked");
+      return { q: r.getAttribute("data-q"), picked: c ? c.value : null };
+    });
+    var text = answerText(document.title, answers);
+    var left = answers.filter(function (a) { return a.picked === null; }).length;
+    if (!navigator.clipboard || !navigator.clipboard.writeText) { fallback(text, left); return; }
+    navigator.clipboard.writeText(text).then(function () {
+      fb.hidden = true;
+      line.textContent = copyStatus(true, left);
+    }, function () { fallback(text, left); });
+  });
+});
+</script>`;
 
 function terms(t: TextRender, ts: readonly Term[]): string {
   return `<dl class="terms">${ts.map((x) => `<dt>${t.html(x.word)}</dt><dd>${t.html(x.means)}</dd>`).join("")}</dl>`;
@@ -626,7 +675,8 @@ function state(t: TextRender, b: StateBlock): string {
   return figure(t, `<svg viewBox="0 0 ${W} ${h}" role="img" aria-label="${t.plain(b.title)}">${out.join("")}</svg>`, b.title, legend);
 }
 
-function block(t: TextRender, b: Block, sectionId: string): string {
+/** at は資料の中で一意な部品の名前（節の id と部品の番号） */
+function block(t: TextRender, b: Block, sectionId: string, at: string): string {
   switch (b.type) {
     case "table":
       return table(t, b, sectionId);
@@ -650,7 +700,7 @@ function block(t: TextRender, b: Block, sectionId: string): string {
         )
         .join("")}${timeLegend(b.axis, b.items.flatMap((p) => p.rows))}</div>`;
     case "decide":
-      return decide(t, b);
+      return decide(t, b, at);
     case "bars":
       return bars(t, b.title, b.unit, b.items);
     case "flow":
@@ -721,7 +771,7 @@ svg{min-width:900px;width:100%;max-width:1600px;height:auto;font-family:var(--fo
 .ls.tick{width:2px;height:8px;background:var(--accent)}.ls.mine{width:20px;height:12px;border-radius:3px;background:var(--accent-soft);border:1px solid var(--accent)}.ls.today{width:2px;height:14px;background:var(--ask)}
 .sw{display:inline-block;width:20px;height:12px;border:2px solid;border-radius:3px}.sw.add{border-color:var(--good)}.sw.remove{border-color:var(--bad);border-style:dashed}.sw.modify{border-color:var(--fg);border-width:3.5px}
 .terms{display:grid;grid-template-columns:max-content 1fr;gap:2px 14px;margin:0;padding:8px 12px;background:var(--surface);border:1px solid var(--line);border-radius:6px;font-size:.88rem}.terms dt{font-weight:700}.terms dd{margin:0}
-.decide td{vertical-align:middle}.decide .opts{display:flex;flex-wrap:wrap;gap:6px 18px}.opt{display:inline-flex;align-items:center;gap:6px}.opt .box{display:inline-block;width:14px;height:14px;border:2px solid var(--accent);border-radius:3px}.opt[data-pick]{font-weight:700}.decide .due{white-space:nowrap;width:1%;color:var(--ask);font-weight:700}
+.decide td{vertical-align:middle}.decide .opts{display:flex;flex-wrap:wrap;gap:6px 18px}.opt{display:inline-flex;align-items:center;gap:6px;cursor:pointer}.opt input{accent-color:var(--accent);width:16px;height:16px;margin:0}.opt[data-pick]{font-weight:700}.dact{display:flex;gap:12px;align-items:center;margin-top:8px;font-size:.88rem;color:var(--muted)}.dact button{font:inherit;font-weight:700;color:var(--surface);background:var(--accent);border:0;border-radius:6px;padding:6px 14px;cursor:pointer}.dcd textarea{display:block;width:100%;margin-top:8px;font:inherit;font-size:.88rem;color:var(--fg);background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:8px}.dcd textarea[hidden]{display:none}.decide .due{white-space:nowrap;width:1%;color:var(--ask);font-weight:700}
 .cqa{list-style:none;padding-left:0!important}.cqa li{margin:2px 0}.cqa .arrow{color:var(--muted);margin:0 6px}
 .bar.assumed{fill:none;stroke:var(--muted);stroke-width:1.5;stroke-dasharray:5 4}.bar.mine.assumed,.bar.pick.assumed{fill:none;stroke:var(--accent)}.mk.assumed{fill:var(--surface);stroke:var(--accent);stroke-width:2;stroke-dasharray:3 2}
 .mchip rect{fill:var(--surface);stroke:var(--bad);stroke-width:1.5}.mchip text{font-size:12px;font-weight:700;fill:var(--bad)}
@@ -738,7 +788,7 @@ export function renderHtml(doc: Doc): string {
   const chips = [...frontOf(doc).map(([k, v]): [string, string] => [FRONT_LABEL[k], v]), ...doc.meta];
   const meta = chips.length > 0 ? `<ul class="meta">${chips.map(([k, v]) => `<li><b>${t.html(k)}</b>${t.html(v)}</li>`).join("")}</ul>` : "";
   const secs = doc.sections.map((s, i) => {
-    const body = s.blocks.map((b) => block(t, b, s.id)).join("");
+    const body = s.blocks.map((b, j) => block(t, b, s.id, `${s.id}-${j}`)).join("");
     const src = s.src === undefined ? "" : `<p class="src">${t.html(s.src)}</p>`;
     const key = s.key ? ' class="key" data-key' : "";
     return `<section id="${escapeHtml(s.id)}"${key}><h2><span class="no">${i + 1}</span>${t.html(s.head)}</h2>${body}${src}</section>`;
@@ -746,6 +796,7 @@ export function renderHtml(doc: Doc): string {
   const src = doc.src === undefined ? "" : `<p class="src">${t.html(doc.src)}</p>`;
   const docTerms = termsOfDoc(doc);
   const termsHtml = docTerms === undefined ? "" : terms(t, docTerms);
+  const hasDecide = doc.sections.some((s) => s.blocks.some((b) => b.type === "decide"));
   return `<!doctype html>
 <html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${t.plain(doc.title)}</title>
@@ -753,7 +804,7 @@ export function renderHtml(doc: Doc): string {
 <style>${CSS}</style></head><body><div class="wrap">
 <header><h1>${t.html(doc.title)}</h1><p class="lead">${t.html(doc.lead)}</p>${meta}${termsHtml}${src}</header>
 ${secs.join("\n")}
-</div></body></html>
+</div>${hasDecide ? DECIDE_SCRIPT : ""}</body></html>
 `;
 }
 

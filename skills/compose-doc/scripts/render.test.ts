@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { bodyText, type Doc, LIMIT, parseDoc, pickMismatch, SHORTEN_HINT, stateGaps, textWidth, unusedTerms } from "./doc";
-import { renderHtml } from "./render";
+import { answerText, copyStatus, renderHtml } from "./render";
 
 const fixture = (name: string): unknown => JSON.parse(readFileSync(join(import.meta.dir, "fixtures", "render", name), "utf-8"));
 
@@ -231,6 +231,7 @@ describe("部品ごとの形", () => {
     ["decide の due が日付", decideOf({ due: "2026-12-18" }), true],
     ["decide の選択肢が1つ", decideOf({ options: ["a"] }), false],
     ["decide の選択肢が重なる", decideOf({ options: ["a", "a"] }), false],
+    ["decide の選択肢が装飾だけ違う", decideOf({ options: ["`a`", "a"] }), false],
     ["decide の pick が選択肢に無い", decideOf({ pick: "c" }), false],
     ["decide の pick が無い", decideOf({ pick: undefined }), false],
     ["decide の due が2月30日", decideOf({ due: "2026-02-30" }), false],
@@ -1009,13 +1010,77 @@ describe("決めてほしいこと（decide）と推す案の食い違い", () =
       docOf(withBlock({ type: "decide", items: [{ q: "方式", options: ["a", "b", "c"], pick: "b", due: "2026-12-18" }, { q: "日", options: ["x", "y"], pick: "x" }] })),
     );
     const table = out.slice(out.indexOf("data-decide"));
-    expect(table.match(/<tr>/g)).toHaveLength(2);
-    expect(table.match(/class="box"/g)).toHaveLength(5);
+    expect(table.match(/<tr /g)).toHaveLength(2);
+    expect(table.match(/type="radio"/g)).toHaveLength(5);
     expect(table.match(/data-pick/g)).toHaveLength(2);
     expect(table.match(/class="pickt"/g)).toHaveLength(2);
-    expect(table).toContain('<span class="opt" data-pick><span class="box"></span>b<span class="pickt">推す</span>');
+    expect(table).toContain('<label class="opt" data-pick><input type="radio" name="s1-0-0" value="b">b<span class="pickt">推す</span>');
     expect(table.match(/data-due/g)).toHaveLength(1);
     expect(table).toContain("12/18まで");
+  });
+});
+
+describe("答えのテキスト（answerText、copyStatus）", () => {
+  test.each([
+    ["1問に答えた", "題", [{ q: "方式", picked: "a" }], "【題 への回答】\n1. 方式: a"],
+    ["2問目だけ未回答", "題", [{ q: "p", picked: "a" }, { q: "q", picked: null }, { q: "r", picked: "c" }], "【題 への回答】\n1. p: a\n2. q: 未回答\n3. r: c"],
+  ])("%s", (_, page, answers, want) => {
+    expect(answerText(page, answers)).toBe(want);
+  });
+
+  test.each([
+    [true, 0, "コピーしました。チャットに貼り付けてください。"],
+    [true, 1, "コピーしました。未回答が 1 件あります。"],
+    [false, 0, "コピーできませんでした。下の欄を選んで写してください。"],
+  ])("コピーできた %p、未回答 %p 件", (copied, left, want) => {
+    expect(copyStatus(copied, left)).toBe(want);
+  });
+});
+
+describe("decide の答えの部品", () => {
+  const dec = (q: string, options: string[]) => ({ type: "decide", items: [{ q, options, pick: options[0] }] });
+  const namesOf = (html: string) => [...html.matchAll(/type="radio" name="([^"]+)"/g)].map((m) => m[1]);
+
+  test("部品が2つでも、ラジオの組の name が重ならず、ボタンが部品ごとに出る", () => {
+    const out = renderHtml(docOf({ ...withBlock(dec("方式", ["a", "b"])), sections: [{ head: "見出し", blocks: [dec("方式", ["a", "b"]), dec("方式", ["a", "b"])] }] }));
+    const body = out.slice(0, out.indexOf("<script"));
+    const sets = body.split("data-decide-block").slice(1).map((h) => new Set(namesOf(h.slice(0, h.indexOf("data-copy")))));
+    expect(sets.map((x) => x.size)).toEqual([1, 1]);
+    expect(new Set(sets.flatMap((x) => [...x])).size).toBe(2);
+    expect(body.match(/data-copy/g)).toHaveLength(2);
+    expect(out).not.toContain(" checked");
+  });
+
+  test.each([
+    ["選択肢の code", { q: "方式", options: ["`x`", "y"] }, 'value="x"'],
+    ["選択肢の節の参照", { q: "方式", options: ["[[#other]]", "y"] }, 'value="ほかの節"'],
+    ["問いの code", { q: "`方式`", options: ["x", "y"] }, 'data-q="方式"'],
+    ["問いのリンク", { q: "[題](https://e.example)を選ぶ", options: ["x", "y"] }, 'data-q="題を選ぶ"'],
+    ["属性を閉じる字", { q: "方式", options: ['a"b<c', "y"] }, 'value="a&quot;b&lt;c"'],
+  ])("%s は見える字だけを目印に置く", (_, item, want) => {
+    const out = renderHtml(
+      docOf({
+        kind: "script",
+        title: "題",
+        lead: "結論",
+        sections: [
+          { head: "見出し", blocks: [{ type: "decide", items: [{ ...item, pick: "y" }] }] },
+          { id: "other", head: "ほかの節", blocks: [{ type: "checklist", items: [{ label: "l", text: "t" }] }] },
+        ],
+      }),
+    );
+    expect(out).toContain(want);
+  });
+
+  test("decide の無い資料には、スクリプトも答えの部品も入らない", () => {
+    const out = renderHtml(docOf(withBlock({ type: "qa", items: [{ q: "問い", a: "答え" }] })));
+    for (const mark of ["<script", "data-copy", "data-fallback", "data-status-line"]) expect(out).not.toContain(mark);
+    expect(renderHtml(docOf(withBlock(dec("方式", ["a", "b"]))))).toContain("<script");
+  });
+
+  test("題はスクリプトに埋め込まない。題にスクリプトを閉じる字があっても、タグの並びが変わらない", () => {
+    const tags = (title: string) => [...renderHtml(docOf({ ...withBlock(dec("方式", ["a", "b"])), title })).matchAll(/<\/?([a-z]+)/g)].map((m) => m[1]);
+    expect(tags("</script><b>x")).toEqual(tags("x"));
   });
 });
 

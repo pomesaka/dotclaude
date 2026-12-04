@@ -595,8 +595,10 @@ function block(c: Ctx, v: unknown, at: string): Block | undefined {
       const items = list(c, o.items, `${a}.items`, 1, (x, xa): DecideItem => {
         const i = record(c, x, xa, ["q", "options", "pick", "due"]);
         const options = list(c, i.options, `${xa}.options`, 2, (y, ya) => text(c, y, ya, LIMIT.option));
-        const dup = options.find((op, n) => options.indexOf(op) !== n);
-        if (dup !== undefined) c.fail(`${xa}.options`, `「${dup}」が2回ある`);
+        // 答えのテキストには見える字だけが入るので、見える字で比べる。装飾だけが違う2つは、貼り戻した答えで見分けられない
+        const seen = options.map((op) => shown(op, new Map()));
+        const dup = options.find((_, n) => seen.indexOf(seen[n] ?? "") !== n);
+        if (dup !== undefined) c.fail(`${xa}.options`, `「${dup}」と見える字が同じ選択肢がほかにある`);
         const pick = text(c, i.pick, `${xa}.pick`, LIMIT.option);
         if (pick !== "" && !options.includes(pick)) c.fail(`${xa}.pick`, `「${pick}」が options に無い。推す案は選択肢のどれかにする`);
         const item: DecideItem = { q: text(c, i.q, `${xa}.q`, LIMIT.cell), options, pick };

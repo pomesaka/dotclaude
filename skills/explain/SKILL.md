@@ -45,6 +45,6 @@ allowed-tools: Read, Grep, Glob, Write, Edit, Skill, mcp__rich__show, Bash(jj *)
 
 ## 決めてほしいことがあるとき
 
-会話の中とpaneに出す説明では、問いを`show`に入れず、`~/.claude/CLAUDE.md`の「応答」のとおり`AskUserQuestion`かquestionsのModで聞く。ブラウザのページでは、`question.html`の部品で問いを置く。
+会話の中とpaneに出す説明では、問いを`show`に入れず、`~/.claude/CLAUDE.md`の「応答」のとおり`AskUserQuestion`かquestionsのModで聞く。ブラウザのページでは、`compose-doc`の`decide`の部品で問いを置く（`references/html.md`の「決めてほしいことがあるとき」）。
 
 届いた答えは、利用者の決定として扱って作業を続ける。
