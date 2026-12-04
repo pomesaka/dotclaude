@@ -308,6 +308,15 @@ function rowsOf(c: Ctx, v: unknown, at: string, axis: Axis): TimelineRow[] {
     });
     const ticks = list(c, r.ticks ?? [], `${a}.ticks`, 0, (tx, ta) => date(c, tx, ta, axis));
     if (bars.length + marks.length + ticks.length === 0) c.fail(a, "bars、marks、ticks のどれも無い");
+    // 1行の棒は1本の帯に描くので、期間が重なると棒と字が重なる。接するだけ（前の to の翌日が次の from）は描ける
+    // 前の1本とだけ比べると、長い棒に包まれた3本目を見落とすので、それまでで最も遅く終わる棒と比べる
+    let last: { bar: TimelineBar; i: number } | undefined;
+    for (const cur of bars.map((bar, i) => ({ bar, i })).sort((p, q) => p.bar.from - q.bar.from)) {
+      if (last && cur.bar.from <= last.bar.to) {
+        c.fail(`${a}.bars[${cur.i}]`, `bars[${last.i}]「${last.bar.text}」と期間が重なる。重なる棒は行を分ける`);
+      }
+      if (!last || cur.bar.to > last.bar.to) last = cur;
+    }
     return { label: text(c, r.label, `${a}.label`, LIMIT.rowLabel), bars, marks, ticks };
   });
 }

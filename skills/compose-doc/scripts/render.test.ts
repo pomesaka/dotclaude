@@ -214,6 +214,68 @@ describe("timeline の日付", () => {
   });
 });
 
+describe("同じ行の棒の重なり", () => {
+  const row = (bars: Record<string, unknown>[]) => withBlock(tl([{ label: "行", bars: bars.map((b) => ({ text: "棒", ...b })) }]));
+  test.each([
+    ["前の to と次の from が同じ日", row([{ from: "2027-01-05", to: "2027-01-10" }, { from: "2027-01-10", to: "2027-01-12" }]), false],
+    ["片方が他方を含む", row([{ from: "2027-01-05", to: "2027-01-20" }, { from: "2027-01-08", to: "2027-01-09" }]), false],
+    ["長い棒が、後の2本の両方を含む", row([{ from: "2027-01-01", to: "2027-01-20" }, { from: "2027-01-03", to: "2027-01-04" }, { from: "2027-01-10", to: "2027-01-11" }]), false],
+    ["to を省いた1日の棒が、ほかの棒の中にある", row([{ from: "2027-01-05", to: "2027-01-10" }, { from: "2027-01-07" }]), false],
+    ["日付の逆順に書いて重なる", row([{ from: "2027-01-10", to: "2027-01-12" }, { from: "2027-01-05", to: "2027-01-10" }]), false],
+    ["前の to の翌日が次の from（接するだけ）", row([{ from: "2027-01-05", to: "2027-01-10" }, { from: "2027-01-11", to: "2027-01-12" }]), true],
+    [
+      "別の行で同じ期間",
+      withBlock(tl([1, 2].map((n) => ({ label: `行${n}`, bars: [{ from: "2027-01-05", to: "2027-01-10", text: "棒" }] })))),
+      true,
+    ],
+  ])("%s", (_name, input, ok) => {
+    expect(parseDoc(input).ok).toBe(ok);
+  });
+
+  test("誤りは重なる棒の位置で始まり、「行を分ける」を返す", () => {
+    const errors = errorsOf(row([{ from: "2027-01-05", to: "2027-01-10" }, { from: "2027-01-08", to: "2027-01-12" }]));
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain(".rows[0].bars[1]");
+    expect(errors[0]).toContain("行を分ける");
+  });
+
+  test("長い棒に含まれる2本は、どちらも長い棒と重なると返す", () => {
+    const errors = errorsOf(row([{ from: "2027-01-01", to: "2027-01-20" }, { from: "2027-01-03", to: "2027-01-04" }, { from: "2027-01-10", to: "2027-01-11" }]));
+    expect(errors).toHaveLength(2);
+    expect(errors.every((e) => e.includes("bars[0]"))).toBe(true);
+  });
+
+  const vsOf = (rows: Record<string, unknown>[][]) =>
+    withBlock({
+      type: "versus",
+      axis: { from: "2027-01-01", to: "2027-01-31" },
+      items: rows.map((bars, i) => ({ title: `案${i}`, point: "点", rows: [{ label: "行", bars: bars.map((b) => ({ text: "棒", ...b })) }] })),
+    });
+  test.each([
+    ["versus の案の行で1日重なる", vsOf([[{ from: "2027-01-05", to: "2027-01-10" }, { from: "2027-01-10" }], [{ from: "2027-01-05" }]]), false],
+    ["versus の別の案どうしで同じ期間", vsOf([[{ from: "2027-01-05", to: "2027-01-10" }], [{ from: "2027-01-05", to: "2027-01-10" }]]), true],
+  ])("%s", (_name, input, ok) => {
+    expect(parseDoc(input).ok).toBe(ok);
+  });
+
+  // 日の集合に展開して重なりを調べた結果と、parseDoc の判定が一致する
+  test.each(Array.from({ length: 30 }, (_, i) => [i]))("乱数の種 %d", (seed) => {
+    let x = seed + 1;
+    const next = (n: number) => {
+      x = (x * 1103515245 + 12345) % 2147483648;
+      return x % n;
+    };
+    const spans = Array.from({ length: 2 + next(3) }, () => {
+      const from = 1 + next(25);
+      return { from, to: from + next(5) };
+    });
+    const days = spans.flatMap((b) => Array.from({ length: b.to - b.from + 1 }, (_, d) => b.from + d));
+    const overlap = new Set(days).size < days.length;
+    const day = (d: number) => `2027-01-${String(d).padStart(2, "0")}`;
+    expect(parseDoc(row(spans.map((b) => ({ from: day(b.from), to: day(b.to) })))).ok).toBe(!overlap);
+  });
+});
+
 describe("versus", () => {
   const item = (pick: boolean, from = "2027-01-05") => ({ title: "案", point: "点", pick, rows: [{ label: "行", bars: [{ from, text: "棒" }] }] });
   const vs = (items: unknown[]) => withBlock({ type: "versus", axis: { from: "2027-01-01", to: "2027-01-31" }, items });
