@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { type Doc, LIMIT, parseDoc, SHORTEN_HINT, textWidth } from "./doc";
+import { bodyText, type Doc, LIMIT, parseDoc, pickMismatch, SHORTEN_HINT, stateGaps, textWidth, unusedTerms } from "./doc";
 import { renderHtml } from "./render";
 
 const fixture = (name: string): unknown => JSON.parse(readFileSync(join(import.meta.dir, "fixtures", "render", name), "utf-8"));
@@ -29,6 +29,20 @@ const flowOf = (extra: Record<string, unknown> = {}) => ({ type: "flow", title: 
 const nodes = (n: number) => Array.from({ length: n }, (_, i) => ({ label: `n${i}` }));
 const edges = (n: number) => Array.from({ length: n }, (_, i) => ({ text: `e${i}` }));
 const bar = (b: Record<string, unknown>) => tl([{ label: "行", bars: [{ text: "棒", from: "2027-01-05", ...b }] }]);
+/** 言葉の表を持てる型（pyramid）の冒頭の欄 */
+const pyramidFront = { kind: "pyramid", audience: "部長", scope: "方式" };
+/** 選択肢2つの decide。問いの欄を差し替えて使う */
+const decideOf = (item: Record<string, unknown> = {}) => ({ type: "decide", items: [{ q: "方式", options: ["a", "b"], pick: "a", ...item }] });
+/** 相手2つ、矢印1本の sequence */
+const seqOf = (extra: Record<string, unknown> = {}) => ({ type: "sequence", title: "やりとり", actors: ["a", "b"], messages: [{ from: "a", to: "b", text: "m" }], ...extra });
+/** a から終わりの b へ1本の state */
+const stateOf = (extra: Record<string, unknown> = {}) => ({
+  type: "state",
+  title: "状態",
+  states: ["a", { label: "b", final: true }],
+  transitions: [{ from: "a", to: "b", event: "e" }],
+  ...extra,
+});
 
 describe("字数の数え方", () => {
   test.each([
@@ -89,6 +103,20 @@ describe("欄ごとの上限", () => {
       (s) => ({ ...withBlock({ type: "qa", items: [{ q: "q", a: "a" }] }), kind: "list", audience: "a", scope: "s", asOf: "t", [k]: s }),
     ]),
     ["bars の単位", LIMIT.unit, (s) => withBlock({ type: "bars", title: "t", unit: s, items: [{ label: "a", value: 1 }] })],
+    // 言葉の表の語は本文に出る決まりがあるので、同じ語を表の欄にも置く
+    ["terms の語", LIMIT.termWord, (s) => ({ ...withBlock({ type: "table", cols: ["語"], rows: [[s]] }), ...pyramidFront, terms: [{ word: s, means: "m" }] })],
+    ["terms の意味", LIMIT.cell, (s) => ({ ...withBlock({ type: "table", cols: ["語"], rows: [["w"]] }), ...pyramidFront, terms: [{ word: "w", means: s }] })],
+    ["decide の問い", LIMIT.cell, (s) => withBlock(decideOf({ q: s }))],
+    ["decide の選択肢", LIMIT.option, (s) => withBlock(decideOf({ options: [s, "b"], pick: "b" }))],
+    ["カードの欄の問い", LIMIT.qaQ, (s) => withBlock({ type: "cards", items: [{ title: "t", fields: { 欄: [{ q: s, a: "a" }] } }] })],
+    ["カードの欄の答え", LIMIT.qaA, (s) => withBlock({ type: "cards", items: [{ title: "t", fields: { 欄: [{ q: "q", a: s }] } }] })],
+    ["flow の印の語", LIMIT.label, (s) => withBlock(flowOf({ marks: [s] }))],
+    ["sequence の題", LIMIT.head, (s) => withBlock(seqOf({ title: s }))],
+    ["sequence の相手", LIMIT.actor, (s) => withBlock(seqOf({ actors: [s, "b"], messages: [{ from: s, to: "b", text: "m" }] }))],
+    ["sequence の矢印の字", LIMIT.message, (s) => withBlock(seqOf({ messages: [{ from: "a", to: "b", text: s }] }))],
+    ["state の題", LIMIT.head, (s) => withBlock(stateOf({ title: s }))],
+    ["state の状態", LIMIT.state, (s) => withBlock(stateOf({ states: [s, { label: "b", final: true }], transitions: [{ from: s, to: "b", event: "e" }] }))],
+    ["state の出来事", LIMIT.event, (s) => withBlock(stateOf({ transitions: [{ from: "a", to: "b", event: s }] }))],
   ];
   test.each(cases)("%s: 上限ちょうどは通り、半角1字足すと止まる", (_name, limit, make) => {
     expect(errorsOf(make(full(limit)))).toEqual([]);
@@ -198,6 +226,81 @@ describe("部品ごとの形", () => {
     ["flow の change に modify", flowOf({ edges: [{ text: "e", change: "modify" }] }), true],
     ["flow の change に知らない語", flowOf({ nodes: [{ label: "a", change: "move" }, { label: "b" }] }), false],
     ["bars の pick が2つ", { type: "bars", title: "t", unit: "件", items: [{ label: "a", value: 1, pick: true }, { label: "b", value: 2, pick: true }] }, false],
+    // decide
+    ["decide 選択肢2つで due が無い", decideOf(), true],
+    ["decide の due が日付", decideOf({ due: "2026-12-18" }), true],
+    ["decide の選択肢が1つ", decideOf({ options: ["a"] }), false],
+    ["decide の選択肢が重なる", decideOf({ options: ["a", "a"] }), false],
+    ["decide の pick が選択肢に無い", decideOf({ pick: "c" }), false],
+    ["decide の pick が無い", decideOf({ pick: undefined }), false],
+    ["decide の due が2月30日", decideOf({ due: "2026-02-30" }), false],
+    ["decide の due が数", decideOf({ due: 20261218 }), false],
+    // assumed
+    ["棒の assumed", bar({ assumed: true }), true],
+    ["棒の assumed が文字列", bar({ assumed: "true" }), false],
+    ["節目の assumed", tl([{ label: "行", marks: [{ at: "2027-01-02", text: "印", assumed: true }] }]), true],
+    ["節目の assumed が文字列", tl([{ label: "行", marks: [{ at: "2027-01-02", text: "印", assumed: "yes" }] }]), false],
+    ["bars の assumed", { type: "bars", title: "t", unit: "件", items: [{ label: "a", value: 1, assumed: true }] }, true],
+    ["bars の assumed が文字列", { type: "bars", title: "t", unit: "件", items: [{ label: "a", value: 1, assumed: "1" }] }, false],
+    // flow の印
+    [
+      "flow の印を箱、矢印、枝に付ける",
+      flowOf({ marks: ["論点"], nodes: [{ label: "a", mark: "論点" }, { label: "b" }], edges: [{ text: "e", mark: "論点" }], side: { at: 0, label: "l", edge: "e", mark: "論点" } }),
+      true,
+    ],
+    ["flow の同じ箱に change と印", flowOf({ marks: ["論点"], nodes: [{ label: "a", change: "add", mark: "論点" }, { label: "b" }] }), true],
+    ["flow の印が宣言に無い", flowOf({ marks: ["論点"], nodes: [{ label: "a", mark: "注意" }, { label: "b" }] }), false],
+    ["flow に marks が無いのに印", flowOf({ edges: [{ text: "e", mark: "論点" }] }), false],
+    // カードの欄の問いと答え
+    ["カードの欄に組が1件", { type: "cards", items: [{ title: "t", fields: { 欄: [{ q: "q", a: "a" }] } }] }, true],
+    ["カードの欄に組が3件", { type: "cards", items: [{ title: "t", fields: { 欄: Array.from({ length: 3 }, () => ({ q: "q", a: "a" })) } }] }, true],
+    ["カードの欄に組が4件", { type: "cards", items: [{ title: "t", fields: { 欄: Array.from({ length: 4 }, () => ({ q: "q", a: "a" })) } }] }, false],
+    ["カードの欄に組と文が混ざる", { type: "cards", items: [{ title: "t", fields: { 欄: [{ q: "q", a: "a" }, "文"] } }] }, false],
+    ["カードの欄の組に mark", { type: "cards", marks: ["必ず"], items: [{ title: "t", fields: { 欄: [{ q: "q", a: "a", mark: "必ず" }] } }] }, false],
+    ["カードの欄の組に a が無い", { type: "cards", items: [{ title: "t", fields: { 欄: [{ q: "q" }] } }] }, false],
+    // table の番号の列
+    ["table の key の値が重ならない", { type: "table", cols: ["番号", "件"], key: "番号", rows: [["1", "x"], ["2", "y"]] }, true],
+    ["table の key が cols に無い", { type: "table", cols: ["番号", "件"], key: "番", rows: [["1", "x"]] }, false],
+    ["table の key の列に空の欄", { type: "table", cols: ["番号", "件"], key: "番号", rows: [["", "x"]] }, false],
+    ["table の key の値が重なる", { type: "table", cols: ["番号", "件"], key: "番号", rows: [["1", "x"], ["1", "y"]] }, false],
+    ["table の key の値が id に直すと重なる", { type: "table", cols: ["番号", "件"], key: "番号", rows: [["12 1", "x"], ["12-1", "y"]] }, false],
+    // sequence
+    ["sequence 相手2つ・矢印1本", seqOf(), true],
+    [
+      "sequence の kind 3種",
+      seqOf({ messages: (["call", "return", "async"] as const).map((kind, i) => ({ from: i % 2 === 0 ? "a" : "b", to: i % 2 === 0 ? "b" : "a", text: "m", kind })) }),
+      true,
+    ],
+    ["sequence 相手5つ", seqOf({ actors: ["a", "b", "c", "d", "e"], messages: ["b", "c", "d", "e"].map((to, i) => ({ from: ["a", "b", "c", "d"][i], to, text: "m" })) }), true],
+    ["sequence 相手1つ", seqOf({ actors: ["a"], messages: [{ from: "a", to: "a", text: "m" }] }), false],
+    ["sequence 相手6つ", seqOf({ actors: ["a", "b", "c", "d", "e", "f"], messages: ["b", "c", "d", "e", "f"].map((to, i) => ({ from: ["a", "b", "c", "d", "e"][i], to, text: "m" })) }), false],
+    ["sequence の from が相手に無い", seqOf({ messages: [{ from: "x", to: "b", text: "m" }] }), false],
+    ["sequence の to が相手に無い", seqOf({ messages: [{ from: "a", to: "x", text: "m" }] }), false],
+    ["sequence の相手の名前が重なる", seqOf({ actors: ["a", "a"] }), false],
+    ["sequence の知らない kind", seqOf({ messages: [{ from: "a", to: "b", text: "m", kind: "sync" }] }), false],
+    ["sequence の矢印が0本", seqOf({ messages: [] }), false],
+    ["sequence の印が宣言に無い", seqOf({ marks: ["論点"], messages: [{ from: "a", to: "b", text: "m", mark: "注意" }] }), false],
+    ["sequence の自分への矢印", seqOf({ actors: ["a", "b"], messages: [{ from: "a", to: "b", text: "m" }, { from: "a", to: "a", text: "m" }] }), false],
+    ["sequence に矢印の無い相手", seqOf({ actors: ["a", "b", "c"] }), false],
+    // state
+    ["state 最小", stateOf(), true],
+    ["state の from が状態に無い", stateOf({ transitions: [{ from: "x", to: "b", event: "e" }] }), false],
+    ["state の to が状態に無い", stateOf({ transitions: [{ from: "a", to: "x", event: "e" }] }), false],
+    ["state の状態の名前が重なる", stateOf({ states: ["a", "a"] }), false],
+    ["state の印が宣言に無い", stateOf({ marks: ["論点"], transitions: [{ from: "a", to: "b", event: "e", mark: "注意" }] }), false],
+    ["state の届かない状態", stateOf({ states: ["a", { label: "b", final: true }, { label: "c", final: true }] }), false],
+    ["state の行き止まり", stateOf({ states: ["a", "b"] }), false],
+    ["state の final から出る遷移", stateOf({ states: [{ label: "a", final: true }, { label: "b", final: true }] }), false],
+    ["state 状態1つ", stateOf({ states: [{ label: "a", final: true }], transitions: [{ from: "a", to: "a", event: "e" }] }), false],
+    [
+      "state 状態6つ",
+      stateOf({
+        states: ["a", "b", "c", "d", "e", { label: "f", final: true }],
+        transitions: ["b", "c", "d", "e", "f"].map((to, i) => ({ from: ["a", "b", "c", "d", "e"][i], to, event: "e" })),
+      }),
+      false,
+    ],
+    ["state の自分への遷移", stateOf({ transitions: [{ from: "a", to: "b", event: "e" }, { from: "a", to: "a", event: "e" }] }), false],
   ])("%s", (_name, block, ok) => {
     expect(parseDoc(withBlock(block)).ok).toBe(ok);
   });
@@ -426,7 +529,26 @@ describe("文字列を変えても要素が増えない", () => {
           case "table":
             return { ...b, cols: b.cols.map(() => s), rows: b.rows.map((r) => r.map((c, i) => (b.status?.col === i || b.marks.includes(c) || c === "" ? c : s))) };
           case "cards":
-            return { ...b, items: b.items.map((c) => ({ title: s, fields: c.fields.map((f) => ({ label: s, value: { ...f.value, items: f.value.items.map((i) => ({ ...i, text: s })) } })) })) };
+            return {
+              ...b,
+              items: b.items.map((c) => ({
+                title: s,
+                fields: c.fields.map((f) => ({
+                  label: s,
+                  value:
+                    f.value.kind === "text"
+                      ? { ...f.value, items: f.value.items.map((i) => ({ ...i, text: s })) }
+                      : { ...f.value, items: f.value.items.map(() => ({ q: s, a: s })) },
+                })),
+              })),
+            };
+          case "decide":
+            // 推す案は選択肢との一致で札が付くので、選択肢と推す案を同じ文字列にそろえる
+            return { ...b, items: b.items.map((i) => ({ ...i, q: s, options: i.options.map((op, n) => (op === i.pick ? s : `${s}${n}`)), pick: s })) };
+          case "sequence":
+            return { ...b, title: s, actors: b.actors.map((_, n) => `${s}${n}`), messages: b.messages.map((m) => ({ ...m, text: s })) };
+          case "state":
+            return { ...b, title: s, states: b.states.map((st, n) => ({ ...st, label: `${s}${n}` })), transitions: b.transitions.map((tr) => ({ ...tr, event: s })) };
           case "flow":
             return {
               ...b,
@@ -760,5 +882,372 @@ describe("節の参照", () => {
   ])("字数は参照を見出しに置き換えて数える: %s", (_name, n, ok) => {
     const input = { kind: "script", title: "題", lead: "結", sections: [{ id: "a", head: full(10, "前"), blocks: [qa] }, { head: "二", blocks: [{ type: "qa", items: [{ q: `${R}${full(n)}`, a: "a" }] }] }] };
     expect(parseDoc(input).ok).toBe(ok);
+  });
+});
+
+describe("言葉の表（terms）", () => {
+  const body = { type: "table", cols: ["語"], rows: [["API を使う"]] };
+  const listFront = { kind: "list", audience: "相手", scope: "宿題", asOf: "12/1" };
+  test.each([
+    ["pyramid に置く", { ...withBlock(body), ...pyramidFront, terms: [{ word: "API", means: "窓口" }] }, true],
+    ["list に置く", { ...withBlock(body), ...listFront, terms: [{ word: "API", means: "窓口" }] }, true],
+    ["script に置く", { ...withBlock(body), terms: [{ word: "API", means: "窓口" }] }, false],
+    ["explanation に置く", { ...withBlock(body), ...pyramidFront, kind: "explanation", terms: [{ word: "API", means: "窓口" }] }, false],
+    ["ledger に置く", { ...withBlock(body), kind: "ledger", asOf: "12/1", terms: [{ word: "API", means: "窓口" }] }, false],
+    ["空の配列", { ...withBlock(body), ...pyramidFront, terms: [] }, false],
+    ["語の重複", { ...withBlock(body), ...pyramidFront, terms: [{ word: "API", means: "窓口" }, { word: "API", means: "別" }] }, false],
+    ["word が無い", { ...withBlock(body), ...pyramidFront, terms: [{ means: "窓口" }] }, false],
+    ["means が無い", { ...withBlock(body), ...pyramidFront, terms: [{ word: "API" }] }, false],
+    ["本文に出ない語", { ...withBlock(body), ...pyramidFront, terms: [{ word: "PR", means: "変更の依頼" }] }, false],
+  ])("%s", (_name, input, ok) => {
+    expect(parseDoc(input).ok).toBe(ok);
+  });
+
+  test("本文に出ない語が2つあると、2つの語を並べた1件のエラーにする", () => {
+    const errors = errorsOf({ ...withBlock(body), ...pyramidFront, terms: [{ word: "PR", means: "m" }, { word: "CI", means: "m" }] });
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain("PR");
+    expect(errors[0]).toContain("CI");
+  });
+
+  test("header の meta の後に、書いた順の dl を1つ出し、語をエスケープする", () => {
+    const out = renderHtml(
+      docOf({ ...withBlock({ type: "table", cols: ["語"], rows: [["<b> と API"]] }), ...pyramidFront, terms: [{ word: "API", means: "窓口" }, { word: "<b>", means: "太字" }] }),
+    );
+    expect(out.match(/<dl class="terms">/g)).toHaveLength(1);
+    expect(out.indexOf('<ul class="meta">')).toBeLessThan(out.indexOf('<dl class="terms">'));
+    expect(out).toContain("<dt>API</dt><dd>窓口</dd><dt>&lt;b&gt;</dt><dd>太字</dd>");
+  });
+
+  test("terms の無い資料には dl を出さない", () => {
+    expect(renderHtml(docOf(withBlock(body)))).not.toContain('class="terms"');
+  });
+});
+
+describe("本文の文字（bodyText）と使っていない語（unusedTerms）", () => {
+  const W = "目印語";
+  const at = (block: unknown, extra: Record<string, unknown> = {}) => bodyText(docOf({ ...withBlock(block), ...extra }));
+  const qa = { type: "qa", items: [{ q: "q", a: "a" }] };
+  test.each([
+    ["title", () => at(qa, { title: W })],
+    ["lead", () => at(qa, { lead: W })],
+    ["meta の札", () => at(qa, { meta: { [W]: "v" } })],
+    ["meta の値", () => at(qa, { meta: { 札: W } })],
+    ["audience", () => at(qa, { ...pyramidFront, audience: W })],
+    ["scope", () => at(qa, { ...pyramidFront, scope: W })],
+    ["asOf", () => at(qa, { asOf: W })],
+    ["節の見出し", () => bodyText(docOf({ kind: "script", title: "t", lead: "l", sections: [{ head: W, blocks: [qa] }] }))],
+    ["節の src", () => bodyText(docOf(withBlock(qa, { src: W })))],
+    ["文書の src", () => at(qa, { src: W })],
+    ["リンクの字", () => at(qa, { lead: `[${W}](https://example.com)` })],
+    ["code の中", () => at(qa, { lead: `\`${W}\`` })],
+    ["table", () => at({ type: "table", cols: ["c"], rows: [[W]] })],
+    ["cards の文", () => at({ type: "cards", items: [{ title: "t", fields: { 欄: W } }] })],
+    ["cards の問い", () => at({ type: "cards", items: [{ title: "t", fields: { 欄: [{ q: W, a: "a" }] } }] })],
+    ["cards の答え", () => at({ type: "cards", items: [{ title: "t", fields: { 欄: [{ q: "q", a: W }] } }] })],
+    ["checklist", () => at({ type: "checklist", items: [{ label: "l", text: W }] })],
+    ["qa", () => at({ type: "qa", items: [{ q: W, a: "a" }] })],
+    ["decide の選択肢", () => at(decideOf({ options: ["a", W] }))],
+    ["timeline", () => at(tl([{ label: W, ticks: ["2027-01-02"] }]))],
+    ["versus", () => at({ type: "versus", axis: { from: "2027-01-01", to: "2027-01-31" }, items: [W, "案"].map((title) => ({ title, point: "点", rows: [{ label: "行", ticks: ["2027-01-02"] }] })) })],
+    ["bars", () => at({ type: "bars", title: "t", unit: "件", items: [{ label: W, value: 1 }] })],
+    ["flow", () => at(flowOf({ nodes: [{ label: W }, { label: "b" }] }))],
+    ["sequence の相手", () => at(seqOf({ actors: [W, "b"], messages: [{ from: W, to: "b", text: "m" }] }))],
+    ["sequence の矢印", () => at(seqOf({ messages: [{ from: "a", to: "b", text: W }] }))],
+    ["state の状態", () => at(stateOf({ states: [W, { label: "b", final: true }], transitions: [{ from: W, to: "b", event: "e" }] }))],
+    ["state の出来事", () => at(stateOf({ transitions: [{ from: "a", to: "b", event: W }] }))],
+  ])("含む: %s", (_name, make) => {
+    expect(make()).toContain(W);
+  });
+
+  test.each([
+    ["リンクの先の URL", W, () => at(qa, { lead: "[題](https://example.com/目印語)" })],
+    ["節の id", "mejirushi", () => bodyText(docOf({ kind: "script", title: "t", lead: "l", sections: [{ id: "mejirushi", head: "h", blocks: [qa] }] }))],
+    ["terms の意味", W, () => at({ type: "table", cols: ["c"], rows: [["API"]] }, { ...pyramidFront, terms: [{ word: "API", means: W }] })],
+  ])("含まない: %s", (_name, word, make) => {
+    expect(make()).not.toContain(word);
+  });
+
+  test.each([
+    ["本文に出る語は返さない", [{ word: "API", means: "m" }], "API を使う", []],
+    ["出ない語を表の順に返す", [{ word: "CI", means: "m" }, { word: "API", means: "m" }, { word: "PR", means: "m" }], "API", ["CI", "PR"]],
+    ["本文の語の一部に含まれる語は出るとみなす", [{ word: "render", means: "m" }], "render.ts を使う", []],
+    ["URL にだけ出る語は返す（本文に URL は無い）", [{ word: "example", means: "m" }], "題", ["example"]],
+  ])("unusedTerms: %s", (_name, terms, body, expected) => {
+    expect(unusedTerms(terms, body)).toEqual(expected);
+  });
+});
+
+describe("決めてほしいこと（decide）と推す案の食い違い", () => {
+  const vs = (pick: string | undefined) => ({
+    type: "versus",
+    axis: { from: "2027-01-01", to: "2027-01-31" },
+    items: ["一括", "段階"].map((title) => ({ title, point: "点", pick: title === pick, rows: [{ label: "行", ticks: ["2027-01-02"] }] })),
+  });
+  const sectionsOf = (...blocks: unknown[][]) => docOf({ kind: "script", title: "t", lead: "l", sections: blocks.map((b, i) => ({ head: `h${i}`, blocks: b })) }).sections;
+  test.each([
+    ["versus が無い", () => sectionsOf([decideOf({ options: ["一括", "段階"], pick: "段階" })]), []],
+    ["versus に pick が無い", () => sectionsOf([vs(undefined), decideOf({ options: ["一括", "段階"], pick: "段階" })]), []],
+    ["decide が無い", () => sectionsOf([vs("段階")]), []],
+    ["推す案が同じ", () => sectionsOf([vs("段階"), decideOf({ options: ["一括", "段階"], pick: "段階" })]), []],
+    ["別の節の decide の推す案と同じ", () => sectionsOf([vs("段階")], [decideOf({ options: ["一括", "段階"], pick: "段階" })]), []],
+  ])("pickMismatch: %s", (_name, make, expected) => {
+    expect(pickMismatch(make())).toEqual(expected);
+  });
+
+  test("versus の推す案が decide の選択肢にだけあると、その題を返す", () => {
+    const doc = { kind: "script", title: "t", lead: "l", sections: [{ head: "h", blocks: [vs("段階"), decideOf({ options: ["一括", "段階"], pick: "一括" })] }] };
+    const r = parseDoc(doc);
+    expect(r.ok).toBe(false);
+    const errors = r.ok ? [] : r.errors;
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain("段階");
+  });
+
+  test("問い2つを2行で描き、選択肢ごとにチェック欄、推す案にだけ「推す」、期限は書いた問いだけ", () => {
+    const out = renderHtml(
+      docOf(withBlock({ type: "decide", items: [{ q: "方式", options: ["a", "b", "c"], pick: "b", due: "2026-12-18" }, { q: "日", options: ["x", "y"], pick: "x" }] })),
+    );
+    const table = out.slice(out.indexOf("data-decide"));
+    expect(table.match(/<tr>/g)).toHaveLength(2);
+    expect(table.match(/class="box"/g)).toHaveLength(5);
+    expect(table.match(/data-pick/g)).toHaveLength(2);
+    expect(table.match(/class="pickt"/g)).toHaveLength(2);
+    expect(table).toContain('<span class="opt" data-pick><span class="box"></span>b<span class="pickt">推す</span>');
+    expect(table.match(/data-due/g)).toHaveLength(1);
+    expect(table).toContain("12/18まで");
+  });
+});
+
+describe("置いた値（assumed）", () => {
+  const legendOf = (block: unknown) => [...renderHtml(docOf(withBlock(block))).matchAll(/data-legend="(\w+)"/g)].map((m) => m[1]);
+  const bar1 = { from: "2027-01-05", text: "棒" };
+  test.each([
+    ["置いた値の無い図", tl([{ label: "行", bars: [bar1] }]), []],
+    ["棒だけ", tl([{ label: "行", bars: [{ ...bar1, assumed: true }] }]), ["assumed"]],
+    ["節目だけ", tl([{ label: "行", marks: [{ at: "2027-01-05", text: "印", assumed: true }] }]), ["mark", "assumed"]],
+    ["bars の1本だけ", { type: "bars", title: "t", unit: "件", items: [{ label: "a", value: 1 }, { label: "b", value: 2, assumed: true }] }, ["assumed"]],
+    ["ほかの印と混ぜても決まった順", tl([{ label: "行", ticks: ["2027-01-20"], bars: [{ ...bar1, mine: true, assumed: true }] }], { today: "2027-01-10" }), ["tick", "mine", "assumed", "today"]],
+  ])("凡例: %s", (_name, block, expected) => {
+    expect(legendOf(block)).toEqual(expected);
+  });
+
+  test("versus は片方の案にだけ置いた値があっても、凡例は1つ", () => {
+    const block = {
+      type: "versus",
+      axis: { from: "2027-01-01", to: "2027-01-31" },
+      items: [
+        { title: "案1", point: "点", rows: [{ label: "行", bars: [bar1] }] },
+        { title: "案2", point: "点", rows: [{ label: "行", bars: [{ ...bar1, assumed: true }] }] },
+      ],
+    };
+    expect(renderHtml(docOf(withBlock(block))).match(/data-legend="assumed"/g)).toHaveLength(1);
+  });
+
+  test("置いた値の要素にだけ data-assumed が付く", () => {
+    const out = renderHtml(
+      docOf(
+        withBlock(
+          tl([
+            { label: "行", bars: [bar1, { from: "2027-01-20", text: "置", assumed: true }] },
+            { label: "印", marks: [{ at: "2027-01-03", text: "a" }, { at: "2027-01-25", text: "b", assumed: true }] },
+          ]),
+        ),
+      ),
+    );
+    expect(out.match(/data-assumed/g)).toHaveLength(2);
+  });
+});
+
+describe("図の札（mark）とカードの欄の問いと答え", () => {
+  const html = (block: unknown) => renderHtml(docOf(withBlock(block)));
+  test("flow の札は、mark を書いた箱、矢印、枝にだけ付く", () => {
+    const out = html(
+      flowOf({
+        marks: ["論点"],
+        nodes: [{ label: "a", mark: "論点", change: "add" }, { label: "b" }, { label: "c" }],
+        edges: [{ text: "x" }, { text: "y", mark: "論点" }],
+        side: { at: 1, label: "l", edge: "e", mark: "論点" },
+      }),
+    );
+    expect(out.match(/data-mark="論点"/g)).toHaveLength(3);
+    expect(out.match(/data-flow-node data-change="add"/g)).toHaveLength(1);
+  });
+
+  test("カードの欄の組は、書いた順に、問い（太字）、答えの順で1行ずつ出る。文の欄は今の描き方のまま", () => {
+    const out = html({ type: "cards", items: [{ title: "t", fields: { 言われそう: [{ q: "問1", a: "答1" }, { q: "問2", a: "答2" }], 言う: "文" } }] });
+    expect(out).toContain('<ul class="cqa" data-qa><li><b>問1</b><span class="arrow">→</span>答1</li><li><b>問2</b><span class="arrow">→</span>答2</li></ul>');
+    expect(out).toContain("<dt>言う</dt><dd>文</dd>");
+  });
+
+  test("table の番号の列の欄に、節の id と値の id が付き、key の無い表の欄には付かない", () => {
+    const doc = docOf({
+      kind: "script",
+      title: "t",
+      lead: "l",
+      sections: [
+        { head: "a", blocks: [{ type: "qa", items: [{ q: "q", a: "a" }] }] },
+        { head: "b", blocks: [{ type: "qa", items: [{ q: "q", a: "a" }] }] },
+        { head: "c", blocks: [{ type: "table", cols: ["番号", "件"], key: "番号", rows: [["12", "x"], ["12 1", "y"]] }, { type: "table", cols: ["件"], rows: [["z"]] }] },
+      ],
+    });
+    const out = renderHtml(doc);
+    expect(out).toContain('<td id="s3-12">12</td>');
+    expect(out).toContain('<td id="s3-12-1">12 1</td>');
+    expect(out.match(/<td id=/g)).toHaveLength(2);
+  });
+});
+
+describe("sequence の描画", () => {
+  const html = (block: unknown) => renderHtml(docOf(withBlock(block)));
+  const block = seqOf({
+    actors: ["画面", "API", "決済"],
+    marks: ["論点"],
+    messages: [
+      { from: "画面", to: "API", text: "支払う" },
+      { from: "API", to: "決済", text: "請求", kind: "async", mark: "論点" },
+      { from: "決済", to: "API", text: "結果", kind: "return" },
+    ],
+  });
+  test("相手ごとに箱1つ、矢印は書いた順に上から下、kind の属性、札は mark を書いた矢印だけ", () => {
+    const out = html(block);
+    expect(out.match(/data-actor/g)).toHaveLength(3);
+    expect([...out.matchAll(/data-kind="(\w+)"/g)].map((m) => m[1])).toEqual(["call", "async", "return"]);
+    const ys = [...out.matchAll(/<g data-message data-kind="\w+"><line x1="([\d.]+)" y1="(\d+)" x2="([\d.]+)"/g)].map((m) => ({ x1: Number(m[1]), y: Number(m[2]), x2: Number(m[3]) }));
+    expect(ys.map((m) => m.y)).toEqual([...ys.map((m) => m.y)].sort((a, b) => a - b));
+    // 向きは from から to。右向き2本、左向き1本
+    expect(ys.map((m) => m.x2 > m.x1)).toEqual([true, true, false]);
+    expect(out.match(/data-mark="論点"/g)).toHaveLength(1);
+  });
+
+  test("生存線は相手ごとに引く（字をよけて切るので、本数は相手の数以上）", () => {
+    expect((html(block).match(/class="life"/g) ?? []).length).toBeGreaterThanOrEqual(3);
+  });
+});
+
+describe("状態の図の抜け（stateGaps）", () => {
+  const s = (label: string, final = false) => ({ label, final });
+  const t = (from: number, to: number) => ({ from, to, event: "e" });
+  test.each([
+    ["a→b(final)", [s("a"), s("b", true)], [t(0, 1)], { unreachable: [], deadEnds: [], finalWithExit: [] }],
+    ["最初から届かない状態", [s("a"), s("b", true), s("c", true)], [t(0, 1)], { unreachable: [2], deadEnds: [], finalWithExit: [] }],
+    ["届かない状態からしか入れない状態", [s("a"), s("b", true), s("c"), s("d", true)], [t(0, 1), t(2, 3)], { unreachable: [2, 3], deadEnds: [], finalWithExit: [] }],
+    ["final でないのに出る遷移が無い", [s("a"), s("b")], [t(0, 1)], { unreachable: [], deadEnds: [1], finalWithExit: [] }],
+    ["final なのに出る遷移がある", [s("a"), s("b", true)], [t(0, 1), t(1, 0)], { unreachable: [], deadEnds: [], finalWithExit: [1] }],
+    ["final の自分への遷移", [s("a"), s("b", true)], [t(0, 1), t(1, 1)], { unreachable: [], deadEnds: [], finalWithExit: [1] }],
+    ["a→b→a の輪で final が無い", [s("a"), s("b")], [t(0, 1), t(1, 0)], { unreachable: [], deadEnds: [], finalWithExit: [] }],
+  ])("%s", (_name, states, transitions, expected) => {
+    expect(stateGaps(states, transitions)).toEqual(expected);
+  });
+
+  test.each(Array.from({ length: 30 }, (_, i) => [i]))("遷移を1本足しても、届かない状態は増えない（乱数の種 %d）", (seed) => {
+    let x = seed + 1;
+    const rnd = (n: number) => {
+      x = (x * 1103515245 + 12345) % 2147483648;
+      return x % n;
+    };
+    const n = 2 + rnd(5);
+    const states = Array.from({ length: n }, (_, i) => s(`s${i}`, rnd(2) === 0));
+    const transitions = Array.from({ length: rnd(8) }, () => t(rnd(n), rnd(n)));
+    const before = new Set(stateGaps(states, transitions).unreachable);
+    const after = stateGaps(states, [...transitions, t(rnd(n), rnd(n))]).unreachable;
+    for (const i of after) expect(before.has(i)).toBe(true);
+  });
+});
+
+describe("state の描画", () => {
+  const html = (block: unknown) => renderHtml(docOf(withBlock(block)));
+  test("状態ごとに箱1つ、最初と終わりに属性、遷移ごとに矢印と出来事の字、札は mark を書いた遷移だけ", () => {
+    const out = html(
+      stateOf({
+        marks: ["論点"],
+        states: ["下書き", "提出", { label: "承認", final: true }],
+        transitions: [
+          { from: "下書き", to: "提出", event: "出す" },
+          { from: "提出", to: "下書き", event: "戻す", mark: "論点" },
+          { from: "提出", to: "承認", event: "認める" },
+        ],
+      }),
+    );
+    expect(out.match(/data-state[ />]/g)).toHaveLength(3);
+    expect(out.match(/data-initial/g)).toHaveLength(1);
+    expect(out.match(/data-final/g)).toHaveLength(1);
+    expect(out.match(/data-transition/g)).toHaveLength(3);
+    for (const ev of ["出す", "戻す", "認める"]) expect(out).toContain(`>${ev}</text>`);
+    expect(out.match(/data-mark="論点"/g)).toHaveLength(1);
+  });
+});
+
+describe("やりとりと状態の図の題", () => {
+  test.each([
+    ["sequence", seqOf({ title: "図の題" })],
+    ["state", stateOf({ title: "図の題" })],
+  ])("%s の題は、図の上に見える題として出る", (_name, block) => {
+    const out = renderHtml(docOf(withBlock(block)));
+    expect(out.match(/<figcaption>図の題<\/figcaption>/g)).toHaveLength(1);
+    expect(out.indexOf("<figcaption>")).toBeLessThan(out.indexOf("<svg"));
+  });
+});
+
+describe("行の id の重なり（資料全体）", () => {
+  const keyTable = (rows: string[][]) => ({ type: "table", cols: ["番号", "件"], key: "番号", rows });
+  const qa = { type: "qa", items: [{ q: "q", a: "a" }] };
+  const doc = (sections: unknown[]) => ({ kind: "script", title: "t", lead: "l", sections });
+  test.each([
+    ["別の節の番号は同じでよい", doc([{ id: "a", head: "h1", blocks: [keyTable([["1", "x"]])] }, { id: "b", head: "h2", blocks: [keyTable([["1", "x"]])] }]), true],
+    ["番号の id が節の id と重なる", doc([{ id: "a", head: "h1", blocks: [keyTable([["1", "x"]])] }, { id: "a-1", head: "h2", blocks: [qa] }]), false],
+    ["別の節の番号の id どうしが重なる", doc([{ id: "a", head: "h1", blocks: [keyTable([["b-1", "x"]])] }, { id: "a-b", head: "h2", blocks: [keyTable([["1", "x"]])] }]), false],
+    ["同じ節の2つの表で番号が重なる", doc([{ id: "a", head: "h1", blocks: [keyTable([["1", "x"]]), keyTable([["1", "y"]])] }]), false],
+    ["装飾を外すと重なる番号", doc([{ id: "a", head: "h1", blocks: [keyTable([["`1`", "x"], ["1", "y"]])] }]), false],
+  ])("%s", (_name, input, ok) => {
+    expect(parseDoc(input).ok).toBe(ok);
+  });
+
+  test("番号の欄の装飾は id に残さない", () => {
+    const out = renderHtml(docOf({ kind: "script", title: "t", lead: "l", sections: [{ id: "a", head: "h", blocks: [keyTable([["`12`", "x"]])] }] }));
+    expect(out).toContain('id="a-12"');
+  });
+});
+
+describe("装飾のある語と案", () => {
+  test.each([
+    ["`render.ts` と書いた語は、本文の render.ts と同じ語", [{ word: "`render.ts`", means: "m" }], "render.ts を使う", []],
+    ["装飾を外しても本文に無い語は返す", [{ word: "`doc.ts`", means: "m" }], "render.ts", ["`doc.ts`"]],
+  ])("unusedTerms: %s", (_name, terms, body, expected) => {
+    expect(unusedTerms(terms, body)).toEqual(expected);
+  });
+
+  test("versus の題と decide の推す案は、片方だけ装飾があっても同じ案", () => {
+    const vs = {
+      type: "versus",
+      axis: { from: "2027-01-01", to: "2027-01-31" },
+      items: ["`段階`", "一括"].map((title, i) => ({ title, point: "点", pick: i === 0, rows: [{ label: "行", ticks: ["2027-01-02"] }] })),
+    };
+    expect(parseDoc({ kind: "script", title: "t", lead: "l", sections: [{ head: "h", blocks: [vs, decideOf({ options: ["段階", "一括"], pick: "段階" })] }] }).ok).toBe(true);
+  });
+
+  test("推す案の食い違いの誤りは、versus のある節と部品の位置を書く", () => {
+    const vs = {
+      type: "versus",
+      axis: { from: "2027-01-01", to: "2027-01-31" },
+      items: ["段階", "一括"].map((title, i) => ({ title, point: "点", pick: i === 0, rows: [{ label: "行", ticks: ["2027-01-02"] }] })),
+    };
+    const errors = errorsOf({ kind: "script", title: "t", lead: "l", sections: [{ head: "比べる", blocks: [vs] }, { head: "決める", blocks: [decideOf({ options: ["段階", "一括"], pick: "一括" })] }] });
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toStartWith("sections[0]「比べる」.blocks[0](versus): ");
+  });
+});
+
+describe("本文の文字（bodyText）の残りの欄", () => {
+  const W = "目印語";
+  const at = (block: unknown) => bodyText(docOf(withBlock(block)));
+  test.each([
+    ["decide の問い", () => at(decideOf({ q: W }))],
+    ["flow の箱の札", () => at(flowOf({ marks: [W], nodes: [{ label: "a", mark: W }, { label: "b" }] }))],
+    ["flow の矢印の字", () => at(flowOf({ edges: [{ text: W }] }))],
+    ["flow の枝の名前", () => at(flowOf({ side: { at: 0, label: W, edge: "e" } }))],
+    ["flow の枝の矢印の字", () => at(flowOf({ side: { at: 0, label: "l", edge: W } }))],
+  ])("含む: %s", (_name, make) => {
+    expect(make()).toContain(W);
   });
 });

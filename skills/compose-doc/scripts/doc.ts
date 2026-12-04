@@ -25,12 +25,24 @@ export const LIMIT = {
   flowSub: 10,
   flowEdge: 6,
   sideEdge: 10,
+  termWord: 20,
+  // 選択肢は versus の案の題（head）と同じ字にする決まりがある（pickMismatch）ので、上限も head にそろえる
+  option: 50,
+  qaQ: 16,
+  qaA: 20,
+  actor: 14,
+  message: 16,
+  state: 12,
+  event: 10,
 } as const;
 
 export type Item = { text: string; mark?: string };
-/** カードの欄の値。list は配列で書かれたか（箇条にして出す） */
-export type FieldValue = { list: boolean; items: Item[] };
+export type QaPair = { q: string; a: string };
+/** カードの欄の値。text の list は配列で書かれたか（箇条にして出す）。qa は問いと答えの組の並び（台本の「言われそうなこと」） */
+export type FieldValue = { kind: "text"; list: boolean; items: Item[] } | { kind: "qa"; items: QaPair[] };
 export type Field = { label: string; value: FieldValue };
+/** カードの欄に書ける問いと答えの組の数。台本の型の「2〜3件まで」 */
+export const QA_MAX = 3;
 
 export type StatusWord = { word: string; note: string };
 export type TableBlock = {
@@ -41,6 +53,9 @@ export type TableBlock = {
   marks: string[];
   /** その列の欄を words の語に限り、表の上に凡例を出す。入力では列名で書き、ここでは cols の添字 */
   status?: { col: number; words: StatusWord[] };
+  /** 行を指す番号の列。入力では列名で書き、ここでは cols の添字。値は重ならず、空でない。
+   *  番号は議事録の宿題の番号の写しで、ここでは振らない。振り直すと、持ち越しで行が減るたびに番号が変わる */
+  key?: number;
 };
 export type CardsBlock = {
   type: "cards";
@@ -50,12 +65,17 @@ export type CardsBlock = {
   items: { title: string; fields: Field[] }[];
 };
 export type ChecklistBlock = { type: "checklist"; items: { label: string; text: string }[] };
-export type QaBlock = { type: "qa"; items: { q: string; a: string }[] };
+export type QaBlock = { type: "qa"; items: QaPair[] };
+
+/** 決めてほしいこと。推す案は boolean の配列にせず名前で持ち、「選択肢の中にちょうど1つ」を形で守る */
+export type DecideItem = { q: string; options: string[]; pick: string; due?: number };
+export type DecideBlock = { type: "decide"; items: DecideItem[] };
 
 /** 日付は YYYY-MM-DD を 1970-01-01 からの日数にしたもの */
 export type Axis = { from: number; to: number; today?: number };
-export type TimelineBar = { from: number; to: number; text: string; mine: boolean; owner?: string };
-export type TimelineMark = { at: number; text: string; bad: boolean };
+/** assumed は、根拠が無く書き手が置いた値。点線で描き、根拠のある値と描き分ける（SKILL.md の「数のある図」） */
+export type TimelineBar = { from: number; to: number; text: string; mine: boolean; assumed: boolean; owner?: string };
+export type TimelineMark = { at: number; text: string; bad: boolean; assumed: boolean };
 export type TimelineRow = { label: string; bars: TimelineBar[]; marks: TimelineMark[]; ticks: number[] };
 export type TimelineBlock = { type: "timeline"; title: string; axis: Axis; rows: TimelineRow[] };
 export type VersusBlock = {
@@ -63,31 +83,53 @@ export type VersusBlock = {
   axis: Axis;
   items: { title: string; point: string; pick: boolean; rows: TimelineRow[] }[];
 };
-export type BarsBlock = {
-  type: "bars";
-  title: string;
-  unit: string;
-  items: { label: string; value: number; pick: boolean }[];
-};
+export type BarsItem = { label: string; value: number; pick: boolean; assumed: boolean };
+export type BarsBlock = { type: "bars"; title: string; unit: string; items: BarsItem[] };
 
 /** 変更の前と後を描くときの、変わるものの種類。無ければ変わらないもの。
  *  開発の図の決まり（足すものは緑、消すものは赤の点線、変えるものは太線）を、部品の側で守らせる */
 export const CHANGES = ["add", "remove", "modify"] as const;
 export type Change = (typeof CHANGES)[number];
-export type FlowNode = { label: string; sub?: string; change?: Change };
-export type FlowEdge = { text: string; change?: Change };
+/** mark は、ブロックの marks で宣言した語。説明の「論点の場所」を図の上で指す。change の色と分けるため札で描く */
+export type FlowNode = { label: string; sub?: string; change?: Change; mark?: string };
+export type FlowEdge = { text: string; change?: Change; mark?: string };
 /** 箱を左から右へ矢印でつなぐ流れ。side は nodes[at] の下に置く枝の箱で、edge はその矢印の字 */
 export type FlowBlock = {
   type: "flow";
   title: string;
+  marks: string[];
   nodes: FlowNode[];
   edges: FlowEdge[];
   side?: FlowNode & { at: number; edge: string };
 };
 
-export const BLOCK_TYPES = ["table", "cards", "checklist", "qa", "timeline", "versus", "bars", "flow"] as const;
+/** やりとりの矢印の種類。同期の呼び出しは実線、応答と非同期は点線（SKILL.md の開発の図の決まり） */
+export const MESSAGE_KINDS = ["call", "return", "async"] as const;
+export type MessageKind = (typeof MESSAGE_KINDS)[number];
+/** from と to は actors の添字。入力では名前で書く */
+export type SeqMessage = { from: number; to: number; text: string; kind: MessageKind; mark?: string };
+export type SequenceBlock = { type: "sequence"; title: string; actors: string[]; marks: string[]; messages: SeqMessage[] };
+
+/** 最初の状態は states[0]。final は終わりの状態で、出る遷移を持たない */
+export type StateNode = { label: string; final: boolean };
+/** from と to は states の添字。入力では名前で書く */
+export type Transition = { from: number; to: number; event: string; mark?: string };
+export type StateBlock = { type: "state"; title: string; states: StateNode[]; marks: string[]; transitions: Transition[] };
+
+export const BLOCK_TYPES = ["table", "cards", "checklist", "qa", "decide", "timeline", "versus", "bars", "flow", "sequence", "state"] as const;
 export type BlockType = (typeof BLOCK_TYPES)[number];
-export type Block = TableBlock | CardsBlock | ChecklistBlock | QaBlock | TimelineBlock | VersusBlock | BarsBlock | FlowBlock;
+export type Block =
+  | TableBlock
+  | CardsBlock
+  | ChecklistBlock
+  | QaBlock
+  | DecideBlock
+  | TimelineBlock
+  | VersusBlock
+  | BarsBlock
+  | FlowBlock
+  | SequenceBlock
+  | StateBlock;
 
 export type Section = { id: string; head: string; key: boolean; blocks: Block[]; src?: string };
 /** 資料の型。SKILL.md の型の表の写し */
@@ -102,14 +144,19 @@ export const FRONT_LABEL: Record<FrontKey, string> = { audience: "読み手", sc
 /** 読み手と範囲。転送されて、書き手が想定していない人も読むので、読み手が自分でも「自分」と書く */
 export type Front = { audience: string; scope: string };
 
+/** 言葉の表の1行。SKILL.md の「前提」の言葉の表（言葉 → 指すもの）の写し */
+export type Term = { word: string; means: string };
+
 /** 型ごとに、冒頭に必ず書く欄。台本（読み手は話し手本人）と台帳（読み手は自分とエージェント）は読み手と範囲を持たない。
- *  台帳と一覧は時点が要る。書かないと、古い期限や状態が今のものとして読まれる。ほかの型も時点は書いてよい */
+ *  台帳と一覧は時点が要る。書かないと、古い期限や状態が今のものとして読まれる。ほかの型も時点は書いてよい。
+ *  言葉の表（terms）は、外に渡す資料と会議の前に読む資料の型（ピラミッド、一覧）だけが持つ。
+ *  説明、台本、台帳は、読み手が書き手本人かエージェントで、語を知っている */
 export type DocKind =
-  | ({ kind: "pyramid"; asOf?: string } & Front)
+  | ({ kind: "pyramid"; asOf?: string; terms?: Term[] } & Front)
   | ({ kind: "explanation"; asOf?: string } & Front)
   | { kind: "script"; asOf?: string }
   | { kind: "ledger"; asOf: string }
-  | ({ kind: "list" } & Front & { asOf: string });
+  | ({ kind: "list"; terms?: Term[] } & Front & { asOf: string });
 
 export type Doc = DocKind & { title: string; lead: string; meta: [string, string][]; src?: string; sections: Section[] };
 
@@ -337,18 +384,29 @@ function rowsOf(c: Ctx, v: unknown, at: string, axis: Axis): TimelineRow[] {
   return list(c, v, at, 1, (x, a) => {
     const r = record(c, x, a, ["label", "bars", "marks", "ticks"]);
     const bars = list(c, r.bars ?? [], `${a}.bars`, 0, (bx, ba) => {
-      const b = record(c, bx, ba, ["from", "to", "text", "mine", "owner"]);
+      const b = record(c, bx, ba, ["from", "to", "text", "mine", "assumed", "owner"]);
       const from = date(c, b.from, `${ba}.from`, axis);
       const to = b.to === undefined ? from : date(c, b.to, `${ba}.to`, axis);
       if (from > to) c.fail(ba, "from が to より後");
-      const bar: TimelineBar = { from, to, text: text(c, b.text, `${ba}.text`, LIMIT.barText), mine: bool(c, b.mine, `${ba}.mine`) };
+      const bar: TimelineBar = {
+        from,
+        to,
+        text: text(c, b.text, `${ba}.text`, LIMIT.barText),
+        mine: bool(c, b.mine, `${ba}.mine`),
+        assumed: bool(c, b.assumed, `${ba}.assumed`),
+      };
       const owner = optText(c, b.owner, `${ba}.owner`, LIMIT.label);
       if (owner !== undefined) bar.owner = owner;
       return bar;
     });
-    const marks = list(c, r.marks ?? [], `${a}.marks`, 0, (mx, ma) => {
-      const m = record(c, mx, ma, ["at", "text", "bad"]);
-      return { at: date(c, m.at, `${ma}.at`, axis), text: text(c, m.text, `${ma}.text`, LIMIT.markText), bad: bool(c, m.bad, `${ma}.bad`) };
+    const marks = list(c, r.marks ?? [], `${a}.marks`, 0, (mx, ma): TimelineMark => {
+      const m = record(c, mx, ma, ["at", "text", "bad", "assumed"]);
+      return {
+        at: date(c, m.at, `${ma}.at`, axis),
+        text: text(c, m.text, `${ma}.text`, LIMIT.markText),
+        bad: bool(c, m.bad, `${ma}.bad`),
+        assumed: bool(c, m.assumed, `${ma}.assumed`),
+      };
     });
     const ticks = list(c, r.ticks ?? [], `${a}.ticks`, 0, (tx, ta) => date(c, tx, ta, axis));
     if (bars.length + marks.length + ticks.length === 0) c.fail(a, "bars、marks、ticks のどれも無い");
@@ -365,12 +423,84 @@ function rowsOf(c: Ctx, v: unknown, at: string, axis: Axis): TimelineRow[] {
   });
 }
 
+/** 印の語を読む。ブロックの marks で宣言した語だけを通す。table と cards と図の部品で同じ決まりを使う */
+function markOf(c: Ctx, v: unknown, at: string, marks: readonly string[]): string {
+  const mark = text(c, v, at, LIMIT.label);
+  if (!marks.includes(mark)) c.fail(at, `「${mark}」はブロックの marks に無い（宣言した語: ${marks.join(", ") || "無し"}）`);
+  return mark;
+}
+
+function optMark(c: Ctx, v: unknown, at: string, marks: readonly string[]): string | undefined {
+  return v === undefined ? undefined : markOf(c, v, at, marks);
+}
+
 function itemOf(c: Ctx, v: unknown, at: string, marks: string[]): Item {
   if (typeof v === "string") return { text: text(c, v, at, LIMIT.cell) };
   const o = record(c, v, at, ["text", "mark"]);
-  const mark = text(c, o.mark, `${at}.mark`, LIMIT.label);
-  if (!marks.includes(mark)) c.fail(`${at}.mark`, `「${mark}」はブロックの marks に無い（宣言した語: ${marks.join(", ") || "無し"}）`);
+  const mark = markOf(c, o.mark, `${at}.mark`, marks);
   return { text: text(c, o.text, `${at}.text`, LIMIT.cell), mark };
+}
+
+const isQaPair = (v: unknown): boolean => isRecord(v) && ("q" in v || "a" in v);
+
+/** カードの欄の値。配列の要素が q と a の組なら問いと答えの並び、文か {text, mark} なら文の並びとして読む */
+function fieldValueOf(c: Ctx, v: unknown, at: string, marks: string[]): FieldValue {
+  if (!Array.isArray(v)) return { kind: "text", list: false, items: [itemOf(c, v, at, marks)] };
+  const pairs = v.filter(isQaPair).length;
+  if (pairs === 0) return { kind: "text", list: true, items: list(c, v, at, 1, (y, ya) => itemOf(c, y, ya, marks)) };
+  if (pairs !== v.length) {
+    c.fail(at, "問いと答えの組（{q, a}）と文を1つの欄に混ぜている。欄を分ける");
+    return { kind: "qa", items: [] };
+  }
+  if (v.length > QA_MAX) c.fail(at, `問いと答えの組が${v.length}件。${QA_MAX}件までにする。長い答えは準備のメモへリンクする`);
+  const items = list(c, v, at, 1, (y, ya): QaPair => {
+    const p = record(c, y, ya, ["q", "a"]);
+    return { q: text(c, p.q, `${ya}.q`, LIMIT.qaQ), a: text(c, p.a, `${ya}.a`, LIMIT.qaA) };
+  });
+  return { kind: "qa", items };
+}
+
+/** 名前で書いた端（sequence の from と to、state の from と to）を添字にする */
+function nameIndex(c: Ctx, v: unknown, at: string, names: readonly string[], what: string): number {
+  const name = typeof v === "string" ? v : undefined;
+  const i = name === undefined ? -1 : names.indexOf(name);
+  if (i < 0) c.fail(at, `${JSON.stringify(v)} は ${what} に無い（${names.join("、")}のどれか）`);
+  return i;
+}
+
+function messageKindOf(c: Ctx, v: unknown, at: string): MessageKind {
+  if (v === undefined) return "call";
+  const kind = MESSAGE_KINDS.find((k) => k === v);
+  if (!kind) c.fail(at, `${JSON.stringify(v)} は使えない（${MESSAGE_KINDS.join("、")}のどれか）`);
+  return kind ?? "call";
+}
+
+/** 図の箱の数の上限。開発の図の「1枚の四角は6つまで」より狭いのは、1200の幅に字が収まる箱の幅で決めたため（flow と同じ） */
+const BOX_MAX = 5;
+
+/** 状態の図の抜けと行き止まり。SKILL.md の「状態の図は、先に状態と遷移を一覧にして、抜けと行き止まりを確かめてから描く」 */
+export function stateGaps(
+  states: readonly StateNode[],
+  transitions: readonly Transition[],
+): { unreachable: number[]; deadEnds: number[]; finalWithExit: number[] } {
+  const reached = new Set<number>(states.length > 0 ? [0] : []);
+  const queue = [...reached];
+  while (queue.length > 0) {
+    const from = queue.shift();
+    for (const t of transitions) {
+      if (t.from === from && !reached.has(t.to)) {
+        reached.add(t.to);
+        queue.push(t.to);
+      }
+    }
+  }
+  const exits = (i: number) => transitions.some((t) => t.from === i);
+  const all = states.map((s, i) => ({ s, i }));
+  return {
+    unreachable: all.filter(({ i }) => !reached.has(i)).map(({ i }) => i),
+    deadEnds: all.filter(({ s, i }) => !s.final && !exits(i)).map(({ i }) => i),
+    finalWithExit: all.filter(({ s, i }) => s.final && exits(i)).map(({ i }) => i),
+  };
 }
 
 function block(c: Ctx, v: unknown, at: string): Block | undefined {
@@ -383,7 +513,7 @@ function block(c: Ctx, v: unknown, at: string): Block | undefined {
   const a = `${at}(${known})`;
   switch (known) {
     case "table": {
-      const o = record(c, v, a, ["type", "cols", "rows", "marks", "status"]);
+      const o = record(c, v, a, ["type", "cols", "rows", "marks", "status", "key"]);
       const cols = list(c, o.cols, `${a}.cols`, 1, (x, xa) => text(c, x, xa, LIMIT.colName));
       const marks = marksOf(c, o.marks, `${a}.marks`);
       const rows = list(c, o.rows, `${a}.rows`, 1, (r, ra) =>
@@ -413,6 +543,19 @@ function block(c: Ctx, v: unknown, at: string): Block | undefined {
         }
         block.status = { col, words };
       }
+      if (o.key !== undefined) {
+        const ka = `${a}.key`;
+        const keyName = text(c, o.key, ka, LIMIT.colName);
+        const key = cols.indexOf(keyName);
+        if (key < 0) c.fail(ka, `「${keyName}」が cols に無い`);
+        else {
+          // 重なりは、節の id とほかの表の番号も合わせて parseDoc の最後で見る（anchorClashes）
+          rows.forEach((r, i) => {
+            if (rowIdOf(shown(r[key] ?? "", new Map())) === "") c.fail(`${a}.rows[${i}][${key}]`, `番号の列「${keyName}」が空。行を番号で指せない`);
+          });
+          block.key = key;
+        }
+      }
       return block;
     }
     case "cards": {
@@ -424,8 +567,7 @@ function block(c: Ctx, v: unknown, at: string): Block | undefined {
         const fields = Object.entries(fo).map(([label, value]): Field => {
           const fa = `${xa}.fields「${label}」`;
           text(c, label, fa, LIMIT.label);
-          if (Array.isArray(value)) return { label, value: { list: true, items: list(c, value, fa, 1, (y, ya) => itemOf(c, y, ya, marks)) } };
-          return { label, value: { list: false, items: [itemOf(c, value, fa, marks)] } };
+          return { label, value: fieldValueOf(c, value, fa, marks) };
         });
         if (fields.length === 0) c.fail(`${xa}.fields`, "欄が無い");
         return { title: text(c, card.title, `${xa}.title`, LIMIT.head), fields };
@@ -447,6 +589,21 @@ function block(c: Ctx, v: unknown, at: string): Block | undefined {
         return { q: text(c, i.q, `${xa}.q`, LIMIT.cell), a: text(c, i.a, `${xa}.a`, LIMIT.cell) };
       });
       return { type: "qa", items };
+    }
+    case "decide": {
+      const o = record(c, v, a, ["type", "items"]);
+      const items = list(c, o.items, `${a}.items`, 1, (x, xa): DecideItem => {
+        const i = record(c, x, xa, ["q", "options", "pick", "due"]);
+        const options = list(c, i.options, `${xa}.options`, 2, (y, ya) => text(c, y, ya, LIMIT.option));
+        const dup = options.find((op, n) => options.indexOf(op) !== n);
+        if (dup !== undefined) c.fail(`${xa}.options`, `「${dup}」が2回ある`);
+        const pick = text(c, i.pick, `${xa}.pick`, LIMIT.option);
+        if (pick !== "" && !options.includes(pick)) c.fail(`${xa}.pick`, `「${pick}」が options に無い。推す案は選択肢のどれかにする`);
+        const item: DecideItem = { q: text(c, i.q, `${xa}.q`, LIMIT.cell), options, pick };
+        if (i.due !== undefined) item.due = date(c, i.due, `${xa}.due`);
+        return item;
+      });
+      return { type: "decide", items };
     }
     case "timeline": {
       const o = record(c, v, a, ["type", "title", "from", "to", "today", "rows"]);
@@ -470,38 +627,48 @@ function block(c: Ctx, v: unknown, at: string): Block | undefined {
     }
     case "bars": {
       const o = record(c, v, a, ["type", "title", "unit", "items"]);
-      const items = list(c, o.items, `${a}.items`, 1, (x, xa) => {
-        const i = record(c, x, xa, ["label", "value", "pick"]);
+      const items = list(c, o.items, `${a}.items`, 1, (x, xa): BarsItem => {
+        const i = record(c, x, xa, ["label", "value", "pick", "assumed"]);
         const value = typeof i.value === "number" && Number.isFinite(i.value) ? i.value : Number.NaN;
         if (Number.isNaN(value)) c.fail(`${xa}.value`, "数でない");
         else if (value < 0) c.fail(`${xa}.value`, "負の数。棒は0から描くので、差を見せたいなら別の部品を足す");
-        return { label: text(c, i.label, `${xa}.label`, LIMIT.rowLabel), value, pick: bool(c, i.pick, `${xa}.pick`) };
+        return {
+          label: text(c, i.label, `${xa}.label`, LIMIT.rowLabel),
+          value,
+          pick: bool(c, i.pick, `${xa}.pick`),
+          assumed: bool(c, i.assumed, `${xa}.assumed`),
+        };
       });
       if (items.filter((i) => i.pick).length > 1) c.fail(`${a}.items`, "pick が2つ以上ある。目立たせる棒は1つにする");
       return { type: "bars", title: text(c, o.title, `${a}.title`, LIMIT.head), unit: text(c, o.unit, `${a}.unit`, LIMIT.unit, { empty: true }), items };
     }
     case "flow": {
-      const o = record(c, v, a, ["type", "title", "nodes", "edges", "side"]);
+      const o = record(c, v, a, ["type", "title", "marks", "nodes", "edges", "side"]);
+      const marks = marksOf(c, o.marks, `${a}.marks`);
       const nodeOf = (x: unknown, xa: string, extra: readonly string[] = []): FlowNode => {
-        const n = record(c, x, xa, ["label", "sub", "change", ...extra]);
+        const n = record(c, x, xa, ["label", "sub", "change", "mark", ...extra]);
         const node: FlowNode = { label: text(c, n.label, `${xa}.label`, LIMIT.flowLabel) };
         const sub = optText(c, n.sub, `${xa}.sub`, LIMIT.flowSub);
         if (sub !== undefined) node.sub = sub;
         const change = changeOf(c, n.change, `${xa}.change`);
         if (change !== undefined) node.change = change;
+        const mark = optMark(c, n.mark, `${xa}.mark`, marks);
+        if (mark !== undefined) node.mark = mark;
         return node;
       };
       const nodes = list(c, o.nodes, `${a}.nodes`, 0, (x, xa) => nodeOf(x, xa));
-      if (nodes.length < 2 || nodes.length > 5) c.fail(`${a}.nodes`, `箱が${nodes.length}つ。2〜5つにする。超えるなら範囲を分けた図にする`);
+      if (nodes.length < 2 || nodes.length > BOX_MAX) c.fail(`${a}.nodes`, `箱が${nodes.length}つ。2〜${BOX_MAX}つにする。超えるなら範囲を分けた図にする`);
       const edges = list(c, o.edges, `${a}.edges`, 0, (x, xa): FlowEdge => {
-        const e = record(c, x, xa, ["text", "change"]);
+        const e = record(c, x, xa, ["text", "change", "mark"]);
         const edge: FlowEdge = { text: text(c, e.text, `${xa}.text`, LIMIT.flowEdge) };
         const change = changeOf(c, e.change, `${xa}.change`);
         if (change !== undefined) edge.change = change;
+        const mark = optMark(c, e.mark, `${xa}.mark`, marks);
+        if (mark !== undefined) edge.mark = mark;
         return edge;
       });
       if (edges.length !== nodes.length - 1) c.fail(`${a}.edges`, `矢印が${edges.length}つ。箱の数より1つ少ない${Math.max(0, nodes.length - 1)}つにする`);
-      const block: FlowBlock = { type: "flow", title: text(c, o.title, `${a}.title`, LIMIT.head), nodes, edges };
+      const block: FlowBlock = { type: "flow", title: text(c, o.title, `${a}.title`, LIMIT.head), marks, nodes, edges };
       if (o.side !== undefined) {
         const sa = `${a}.side`;
         const node = nodeOf(o.side, sa, ["at", "edge"]);
@@ -511,6 +678,66 @@ function block(c: Ctx, v: unknown, at: string): Block | undefined {
         block.side = { ...node, at, edge: text(c, raw.edge, `${sa}.edge`, LIMIT.sideEdge) };
       }
       return block;
+    }
+    case "sequence": {
+      const o = record(c, v, a, ["type", "title", "actors", "marks", "messages"]);
+      const marks = marksOf(c, o.marks, `${a}.marks`);
+      const actors = list(c, o.actors, `${a}.actors`, 0, (x, xa) => text(c, x, xa, LIMIT.actor));
+      if (actors.length < 2 || actors.length > BOX_MAX) c.fail(`${a}.actors`, `相手が${actors.length}つ。2〜${BOX_MAX}つにする。超えるなら範囲を分けた図にする`);
+      const dupActor = actors.find((x, n) => actors.indexOf(x) !== n);
+      if (dupActor !== undefined) c.fail(`${a}.actors`, `「${dupActor}」が2回ある`);
+      const messages = list(c, o.messages, `${a}.messages`, 1, (x, xa): SeqMessage => {
+        const m = record(c, x, xa, ["from", "to", "text", "kind", "mark"]);
+        const from = nameIndex(c, m.from, `${xa}.from`, actors, "actors");
+        const to = nameIndex(c, m.to, `${xa}.to`, actors, "actors");
+        if (from >= 0 && from === to) c.fail(xa, "from と to が同じ。自分への呼び出しは描けないので、相手を分けるか表に書く");
+        const msg: SeqMessage = { from, to, text: text(c, m.text, `${xa}.text`, LIMIT.message), kind: messageKindOf(c, m.kind, `${xa}.kind`) };
+        const mark = optMark(c, m.mark, `${xa}.mark`, marks);
+        if (mark !== undefined) msg.mark = mark;
+        return msg;
+      });
+      // どの相手も矢印でつなぐ（SKILL.md の「つながらない四角は描かない」）
+      actors.forEach((name, i) => {
+        if (!messages.some((m) => m.from === i || m.to === i)) c.fail(`${a}.actors[${i}]`, `「${name}」に出入りする矢印が無い。描かないか、矢印を足す`);
+      });
+      return { type: "sequence", title: text(c, o.title, `${a}.title`, LIMIT.head), actors, marks, messages };
+    }
+    case "state": {
+      const o = record(c, v, a, ["type", "title", "states", "marks", "transitions"]);
+      const marks = marksOf(c, o.marks, `${a}.marks`);
+      const states = list(c, o.states, `${a}.states`, 0, (x, xa): StateNode => {
+        if (typeof x === "string") return { label: text(c, x, xa, LIMIT.state), final: false };
+        const s = record(c, x, xa, ["label", "final"]);
+        return { label: text(c, s.label, `${xa}.label`, LIMIT.state), final: bool(c, s.final, `${xa}.final`) };
+      });
+      if (states.length < 2 || states.length > BOX_MAX) c.fail(`${a}.states`, `状態が${states.length}つ。2〜${BOX_MAX}つにする。超えるなら範囲を分けた図にする`);
+      const names = states.map((s) => s.label);
+      const dupState = names.find((x, n) => names.indexOf(x) !== n);
+      if (dupState !== undefined) c.fail(`${a}.states`, `「${dupState}」が2回ある`);
+      const transitions = list(c, o.transitions, `${a}.transitions`, 1, (x, xa): Transition => {
+        const t = record(c, x, xa, ["from", "to", "event", "mark"]);
+        const from = nameIndex(c, t.from, `${xa}.from`, names, "states");
+        const to = nameIndex(c, t.to, `${xa}.to`, names, "states");
+        if (from >= 0 && from === to) c.fail(xa, "from と to が同じ。同じ状態に戻る遷移は描けないので、表に書く");
+        const tr: Transition = { from, to, event: text(c, t.event, `${xa}.event`, LIMIT.event) };
+        const mark = optMark(c, t.mark, `${xa}.mark`, marks);
+        if (mark !== undefined) tr.mark = mark;
+        return tr;
+      });
+      const seenEdge = new Set<string>();
+      transitions.forEach((t, i) => {
+        const k = `${t.from}\u0000${t.to}\u0000${t.event}`;
+        if (seenEdge.has(k)) c.fail(`${a}.transitions[${i}]`, "同じ遷移が2回ある");
+        seenEdge.add(k);
+      });
+      // 名前の誤りがあると添字が -1 になり、抜けと行き止まりを誤って数えるので、そのときは見ない
+      if (transitions.every((t) => t.from >= 0 && t.to >= 0)) {
+        const gaps = stateGaps(states, transitions);
+        for (const i of gaps.unreachable) c.fail(`${a}.states[${i}]`, `「${names[i]}」に最初の状態「${names[0]}」から届かない。入る遷移を足すか、状態を消す`);
+        for (const i of gaps.deadEnds) c.fail(`${a}.states[${i}]`, `「${names[i]}」から出る遷移が無い。終わりの状態なら final: true を付ける`);
+        for (const i of gaps.finalWithExit) c.fail(`${a}.states[${i}]`, `「${names[i]}」は final なのに出る遷移がある`);
+      }
+      return { type: "state", title: text(c, o.title, `${a}.title`, LIMIT.head), states, marks, transitions };
     }
     default:
       known satisfies never;
@@ -529,6 +756,126 @@ const NEVER: Record<Kind, readonly FrontKey[]> = {
   list: [],
 };
 
+/** 資料の言葉の表。持てる型かどうかは DocKind の型だけで決め、ほかに型の一覧を持たない */
+export const termsOfDoc = (d: DocKind): readonly Term[] | undefined => ("terms" in d ? d.terms : undefined);
+
+function termsOf(c: Ctx, v: unknown): Term[] {
+  const terms = list(c, v, "terms", 1, (x, xa): Term => {
+    const t = record(c, x, xa, ["word", "means"]);
+    return { word: text(c, t.word, `${xa}.word`, LIMIT.termWord, { noRef: true }), means: text(c, t.means, `${xa}.means`, LIMIT.cell) };
+  });
+  const words = terms.map((t) => t.word);
+  const dup = words.find((w, n) => words.indexOf(w) !== n);
+  if (dup !== undefined) c.fail("terms", `「${dup}」が2回ある`);
+  return terms;
+}
+
+/** 画面に出る行の番号（shown を通した字）から、行へのリンクの的にする文字。前後の空白を除き、中の空白をハイフンにする。重なりもこの文字で見る */
+export const rowIdOf = (value: string): string => value.trim().replace(/\s+/g, "-");
+
+/** 本文に画面で出る文字。言葉の表の語が本文に出るかを見るのに使う。リンクの先と節の id は含めない */
+export function bodyText(doc: Doc): string {
+  const heads = headsOf(doc.sections);
+  const out: string[] = [doc.title, doc.lead, ...frontOf(doc).map(([, v]) => v), ...doc.meta.flatMap(([k, v]) => [k, v])];
+  if (doc.src !== undefined) out.push(doc.src);
+  const timeRows = (rows: TimelineRow[]) => rows.flatMap((r) => [r.label, ...r.bars.flatMap((b) => [b.text, b.owner ?? ""]), ...r.marks.map((m) => m.text)]);
+  const flowNode = (n: FlowNode) => [n.label, n.sub ?? "", n.mark ?? ""];
+  for (const s of doc.sections) {
+    out.push(s.head);
+    if (s.src !== undefined) out.push(s.src);
+    for (const b of s.blocks) {
+      switch (b.type) {
+        case "table":
+          out.push(...b.cols, ...b.rows.flat(), ...(b.status?.words.flatMap((w) => [w.word, w.note]) ?? []));
+          break;
+        case "cards":
+          for (const card of b.items) {
+            out.push(card.title);
+            for (const f of card.fields) {
+              out.push(f.label);
+              if (f.value.kind === "text") out.push(...f.value.items.flatMap((i) => [i.text, i.mark ?? ""]));
+              else out.push(...f.value.items.flatMap((p) => [p.q, p.a]));
+            }
+          }
+          break;
+        case "checklist":
+          out.push(...b.items.flatMap((i) => [i.label, i.text]));
+          break;
+        case "qa":
+          out.push(...b.items.flatMap((i) => [i.q, i.a]));
+          break;
+        case "decide":
+          out.push(...b.items.flatMap((i) => [i.q, ...i.options]));
+          break;
+        case "timeline":
+          out.push(b.title, ...timeRows(b.rows));
+          break;
+        case "versus":
+          out.push(...b.items.flatMap((i) => [i.title, i.point, ...timeRows(i.rows)]));
+          break;
+        case "bars":
+          out.push(b.title, b.unit, ...b.items.map((i) => i.label));
+          break;
+        case "flow":
+          out.push(b.title, ...b.nodes.flatMap(flowNode), ...b.edges.flatMap((e) => [e.text, e.mark ?? ""]));
+          if (b.side) out.push(...flowNode(b.side), b.side.edge);
+          break;
+        case "sequence":
+          out.push(b.title, ...b.actors, ...b.messages.flatMap((m) => [m.text, m.mark ?? ""]));
+          break;
+        case "state":
+          out.push(b.title, ...b.states.map((st) => st.label), ...b.transitions.flatMap((t) => [t.event, t.mark ?? ""]));
+          break;
+        default:
+          b satisfies never;
+      }
+    }
+  }
+  return out.map((s) => shown(s, heads)).join("\n");
+}
+
+/** 表の語のうち、本文に出ないもの。表に入れる語は書き手が「読み手の前提を見積もる」で選ぶので、本文の語が表にあるかは見ない。
+ *  WHY 逆向きを見ない: PR、HTML、CI のように読み手が普段使う語まで表に入れさせると、表が膨らんで読まれなくなる */
+export function unusedTerms(terms: readonly Term[], body: string): string[] {
+  // 語も画面に出る字にしてから比べる。`render.ts` と書いた語が、本文の render.ts と食い違わないように
+  // WHY 部分一致: 「render」が「render.ts」の中に出るように、語は本文の語の一部として出ることが多い。CI が CIRCLE に当たる誤りは許す
+  return terms.map((t) => t.word).filter((w) => !body.includes(shown(w, new Map())));
+}
+
+/** 行の id（`<節の id>-<番号>`）のうち、節の id か、先に出た行の id と重なるもの。重なると、リンクは最初の方へ飛び、エラーにならない */
+export function anchorClashes(sections: readonly Section[], heads: Heads): { at: string; id: string }[] {
+  const seen = new Set(sections.map((s) => s.id));
+  const out: { at: string; id: string }[] = [];
+  sections.forEach((s, i) => {
+    s.blocks.forEach((b, j) => {
+      if (b.type !== "table" || b.key === undefined) return;
+      const key = b.key;
+      b.rows.forEach((r, n) => {
+        const no = rowIdOf(shown(r[key] ?? "", heads));
+        if (no === "") return;
+        const id = `${s.id}-${no}`;
+        if (seen.has(id)) out.push({ at: `sections[${i}]「${s.head}」.blocks[${j}](table).rows[${n}][${key}]`, id });
+        seen.add(id);
+      });
+    });
+  });
+  return out;
+}
+
+/** versus で推した案の題のうち、decide のどの推す案にも無いもの。decide が無い資料では見ない（調査の報告は推す案を決めてもらわない） */
+export function pickMismatch(sections: readonly Section[]): { at: string; title: string }[] {
+  // 装飾（`…`、リンク）は画面に出る字にしてから比べる。片方だけに装飾があっても同じ案とみなす
+  const heads = headsOf(sections);
+  const plain = (s: string) => shown(s, heads);
+  const picks = new Set(sections.flatMap((s) => s.blocks.flatMap((b) => (b.type === "decide" ? b.items.map((i) => plain(i.pick)) : []))));
+  if (picks.size === 0) return [];
+  return sections.flatMap((s, i) =>
+    s.blocks.flatMap((b, j) =>
+      b.type === "versus" ? b.items.filter((it) => it.pick && !picks.has(plain(it.title))).map((it) => ({ at: `sections[${i}]「${s.head}」.blocks[${j}](versus)`, title: it.title })) : [],
+    ),
+  );
+}
+
 /** 型と、その型に要る冒頭の欄を読む。要る欄が無ければ、型の名前を添えて返す。型に無い欄を書いても止める */
 function kindOf(c: Ctx, o: Record<string, unknown>): DocKind {
   const kind = KINDS.find((k) => k === o.kind);
@@ -544,8 +891,10 @@ function kindOf(c: Ctx, o: Record<string, unknown>): DocKind {
   for (const k of NEVER[kind]) if (o[k] !== undefined) c.fail(k, `${kind} の資料には書かない`);
   const asOf = optText(c, o.asOf, "asOf", LIMIT.cell);
   const opt = asOf === undefined ? {} : { asOf };
+  const terms = o.terms === undefined ? {} : { terms: termsOf(c, o.terms) };
   switch (kind) {
     case "pyramid":
+      return { kind, audience: need("audience"), scope: need("scope"), ...opt, ...terms };
     case "explanation":
       return { kind, audience: need("audience"), scope: need("scope"), ...opt };
     case "script":
@@ -553,7 +902,7 @@ function kindOf(c: Ctx, o: Record<string, unknown>): DocKind {
     case "ledger":
       return { kind, asOf: asOf ?? need("asOf") };
     case "list":
-      return { kind, audience: need("audience"), scope: need("scope"), asOf: asOf ?? need("asOf") };
+      return { kind, audience: need("audience"), scope: need("scope"), asOf: asOf ?? need("asOf"), ...terms };
     default:
       kind satisfies never;
       return { kind: "script" };
@@ -562,8 +911,11 @@ function kindOf(c: Ctx, o: Record<string, unknown>): DocKind {
 
 export function parseDoc(input: unknown): { ok: true; doc: Doc } | { ok: false; errors: string[] } {
   const c = new Ctx();
-  const o = record(c, input, "資料", ["kind", "audience", "scope", "asOf", "title", "lead", "meta", "src", "sections"]);
+  const o = record(c, input, "資料", ["kind", "audience", "scope", "asOf", "terms", "title", "lead", "meta", "src", "sections"]);
   const kind = kindOf(c, o);
+  if (o.terms !== undefined && termsOfDoc(kind) === undefined) {
+    c.fail("terms", `${kind.kind} の資料には書かない。言葉の表は、外に渡す資料と会議の前に読む資料に置く（SKILL.md の「前提」）`);
+  }
   const meta = Object.entries(record(c, o.meta ?? {}, "meta", Object.keys(isRecord(o.meta) ? o.meta : {}))).map(
     ([k, v]): [string, string] => [text(c, k, `meta「${k}」`, LIMIT.label), text(c, v, `meta「${k}」`, LIMIT.cell)],
   );
@@ -612,6 +964,15 @@ export function parseDoc(input: unknown): { ok: true; doc: Doc } | { ok: false; 
       else if (!heads.has(t.id)) c.fail(d.at, `「[[#${t.id}]]」の節が無い（書いた id: ${[...heads.keys()].filter((k) => !autoIds.has(k)).join(", ") || "無し"}）`);
     }
     checkWidth(c, d.at, d.value, d.limit, heads);
+  }
+  for (const { at, title } of pickMismatch(sections)) {
+    c.fail(at, `推した案「${title}」が、決めてほしいこと（decide）のどの推す案にも無い。図と決めてほしいことで推す案をそろえる`);
+  }
+  for (const { at, id } of anchorClashes(sections, heads)) c.fail(at, `行の id「${id}」が、節の id かほかの番号の行と重なる。番号か節の id を変える`);
+  const terms = termsOfDoc(doc);
+  if (terms !== undefined) {
+    const unused = unusedTerms(terms, bodyText(doc));
+    if (unused.length > 0) c.fail("terms", `本文に出ない語: ${unused.join("、")}。表から外す`);
   }
   return c.errors.length > 0 ? { ok: false, errors: c.errors } : { ok: true, doc };
 }

@@ -35,6 +35,15 @@ import {
   CHANGES,
   FRONT_LABEL,
   frontOf,
+  type BarsItem,
+  type DecideBlock,
+  type SequenceBlock,
+  type StateBlock,
+  type Term,
+  rowIdOf,
+  MESSAGE_KINDS,
+  type MessageKind,
+  termsOfDoc,
 } from "./doc";
 
 // ---- 文字 ----
@@ -88,14 +97,16 @@ function inkWidth(s: string, px: number): number {
 
 // ---- 部品: 表、カード、チェック、問いと答え ----
 
-function table(t: TextRender, b: TableBlock): string {
+function table(t: TextRender, b: TableBlock, sectionId: string): string {
   const head = b.cols.map((c) => `<th>${t.html(c)}</th>`).join("");
   const rows = b.rows
     .map((r) => {
       const cells = r.map((cell, i) => {
-        if (b.status && i === b.status.col) return `<td><span class="st" data-status="${escapeHtml(cell)}">${t.html(cell)}</span></td>`;
-        if (b.marks.includes(cell)) return `<td class="pri" data-mark="${escapeHtml(cell)}">${t.html(cell)}</td>`;
-        return `<td>${t.html(cell)}</td>`;
+        // 番号の列の欄は、ほかの資料から行を指すリンクの的にする
+        const id = b.key === i ? ` id="${escapeHtml(`${sectionId}-${rowIdOf(t.shown(cell))}`)}"` : "";
+        if (b.status && i === b.status.col) return `<td${id}><span class="st" data-status="${escapeHtml(cell)}">${t.html(cell)}</span></td>`;
+        if (b.marks.includes(cell)) return `<td${id} class="pri" data-mark="${escapeHtml(cell)}">${t.html(cell)}</td>`;
+        return `<td${id}>${t.html(cell)}</td>`;
       });
       return `<tr>${cells.join("")}</tr>`;
     })
@@ -119,8 +130,40 @@ function item(t: TextRender, i: Item): string {
 }
 
 function fieldValue(t: TextRender, v: FieldValue): string {
-  if (!v.list) return v.items.map((i) => item(t, i)).join("");
-  return `<ul>${v.items.map((i) => `<li>${item(t, i)}</li>`).join("")}</ul>`;
+  switch (v.kind) {
+    case "text":
+      if (!v.list) return v.items.map((i) => item(t, i)).join("");
+      return `<ul>${v.items.map((i) => `<li>${item(t, i)}</li>`).join("")}</ul>`;
+    case "qa":
+      return `<ul class="cqa" data-qa>${v.items.map((p) => `<li><b>${t.html(p.q)}</b><span class="arrow">→</span>${t.html(p.a)}</li>`).join("")}</ul>`;
+    default:
+      v satisfies never;
+      return "";
+  }
+}
+
+/** 月/日。期限と日付の札に使う */
+const md = (day: number) => {
+  const d = dateOf(day);
+  return `${d.getUTCMonth() + 1}/${d.getUTCDate()}`;
+};
+
+function decide(t: TextRender, b: DecideBlock): string {
+  const rows = b.items.map((i) => {
+    const options = i.options
+      .map((op) => {
+        const pick = op === i.pick;
+        return `<span class="opt"${pick ? " data-pick" : ""}><span class="box"></span>${t.html(op)}${pick ? '<span class="pickt">推す</span>' : ""}</span>`;
+      })
+      .join("");
+    const due = i.due === undefined ? "<td></td>" : `<td class="due" data-due>${md(i.due)}まで</td>`;
+    return `<tr><td>${t.html(i.q)}</td><td><div class="opts">${options}</div></td>${due}</tr>`;
+  });
+  return `<div class="tw"><table class="decide" data-decide><tbody>${rows.join("")}</tbody></table></div>`;
+}
+
+function terms(t: TextRender, ts: readonly Term[]): string {
+  return `<dl class="terms">${ts.map((x) => `<dt>${t.html(x.word)}</dt><dd>${t.html(x.means)}</dd>`).join("")}</dl>`;
 }
 
 function cards(t: TextRender, b: CardsBlock): string {
@@ -166,14 +209,21 @@ function figure(t: TextRender, svg: string, caption: string | undefined, legend 
   return `<figure>${cap}<div class="tw">${svg}</div>${legend}</figure>`;
 }
 
+/** 置いた値の凡例の語。日程の図と bars で同じ語にする */
+const ASSUMED_LABEL = "置いた値（点線）";
+
 /** 日程の図の凡例の札。並びはこの順に固める */
 const TIME_LEGEND = [
   ["mark", "節目"],
   ["bad", "注意の節目"],
   ["tick", "予定の日"],
   ["mine", "こちらの作業"],
+  ["assumed", ASSUMED_LABEL],
   ["today", "今日"],
 ] as const;
+
+/** 置いた値の要素に付ける class と属性 */
+const assumedAttr = (assumed: boolean) => (assumed ? { cls: " assumed", attr: " data-assumed" } : { cls: "", attr: "" });
 
 /** 日程の図で使った印だけの凡例。versus は全部の案の行を合わせて1つ出す */
 function timeLegend(axis: Axis, rows: TimelineRow[]): string {
@@ -183,6 +233,7 @@ function timeLegend(axis: Axis, rows: TimelineRow[]): string {
     if (r.marks.some((m) => m.bad)) used.add("bad");
     if (r.ticks.length > 0) used.add("tick");
     if (r.bars.some((b) => b.mine)) used.add("mine");
+    if (r.bars.some((b) => b.assumed) || r.marks.some((m) => m.assumed)) used.add("assumed");
   }
   if (axis.today !== undefined) used.add("today");
   const items = TIME_LEGEND.filter(([key]) => used.has(key))
@@ -223,7 +274,8 @@ function timeline(t: TextRender, axis: Axis, rows: TimelineRow[], label: string)
     for (const bar of r.bars) {
       const x1 = x(bar.from);
       const x2 = x(bar.to) + dayW;
-      fg.push(`<rect x="${x1.toFixed(1)}" y="${barY}" width="${(x2 - x1).toFixed(1)}" height="24" rx="3" class="bar${bar.mine ? " mine" : ""}"/>`);
+      const as = assumedAttr(bar.assumed);
+      fg.push(`<rect x="${x1.toFixed(1)}" y="${barY}" width="${(x2 - x1).toFixed(1)}" height="24" rx="3" class="bar${bar.mine ? " mine" : ""}${as.cls}"${as.attr}/>`);
       // 字と担当を、棒の中、棒の右、棒の左の順に、収まる所へ置く。
       // 棒の左は行の名前の列（LW）より右に限る。どこにも収まらなければ右に出し、check-layout のはみ出しに任せる
       const parts = [{ s: bar.text, cls: "bt" }, ...(bar.owner === undefined ? [] : [{ s: bar.owner, cls: "ow" }])];
@@ -249,7 +301,8 @@ function timeline(t: TextRender, axis: Axis, rows: TimelineRow[], label: string)
     for (const m of r.marks) {
       const mx = x(m.at);
       const cy = y + 11;
-      fg.push(`<path d="M${mx.toFixed(1)},${cy - 7} l7,7 l-7,7 l-7,-7 z" class="mk${m.bad ? " bad" : ""}"/>`);
+      const as = assumedAttr(m.assumed);
+      fg.push(`<path d="M${mx.toFixed(1)},${cy - 7} l7,7 l-7,7 l-7,-7 z" class="mk${m.bad ? " bad" : ""}${as.cls}"${as.attr}/>`);
       shapes.push({ x1: mx - 7, x2: mx + 7, y1: cy - 7, y2: cy + 7 });
       const w = inkWidth(t.shown(m.text), FS);
       if (mx + 11 + w <= W - 2) text(mx + 11, cy + 5, m.text, `mt${m.bad ? " bad" : ""}`);
@@ -290,7 +343,7 @@ function timeline(t: TextRender, axis: Axis, rows: TimelineRow[], label: string)
   return `<svg viewBox="0 0 ${W} ${h}" role="img" aria-label="${t.plain(label)}">${back.join("")}${fg.join("")}</svg>`;
 }
 
-function bars(t: TextRender, title: string, unit: string, items: { label: string; value: number; pick: boolean }[]): string {
+function bars(t: TextRender, title: string, unit: string, items: BarsItem[]): string {
   const max = Math.max(...items.map((i) => i.value));
   const fmt = new Intl.NumberFormat("ja-JP");
   const valueOf = (v: number) => `${fmt.format(v)}${unit === "" ? "" : ` ${unit}`}`;
@@ -301,14 +354,29 @@ function bars(t: TextRender, title: string, unit: string, items: { label: string
     const ratio = max > 0 ? it.value / max : 0;
     const len = ratio * full;
     const value = valueOf(it.value);
+    const as = assumedAttr(it.assumed);
     return [
       `<text x="0" y="${y + 17}" class="rl">${t.plain(it.label)}</text>`,
-      len > 0 ? `<rect x="${LW}" y="${y}" width="${len.toFixed(1)}" height="24" rx="3" class="bar${it.pick ? " pick" : ""}" data-ratio="${ratio.toFixed(4)}"/>` : "",
+      len > 0 ? `<rect x="${LW}" y="${y}" width="${len.toFixed(1)}" height="24" rx="3" class="bar${it.pick ? " pick" : ""}${as.cls}"${as.attr} data-ratio="${ratio.toFixed(4)}"/>` : "",
       `<text x="${(LW + len + 8).toFixed(1)}" y="${y + 17}" class="bv">${t.plain(value)}</text>`,
     ].join("");
   });
   const h = 16 + items.length * 36;
-  return figure(t, `<svg viewBox="0 0 ${W} ${h}" role="img" aria-label="${t.plain(title)}">${out.join("")}</svg>`, title);
+  const legend = items.some((i) => i.assumed)
+    ? `<p class="lg" data-legend><span class="lgi" data-legend="assumed"><span class="ls assumed"></span>${ASSUMED_LABEL}</span></p>`
+    : "";
+  return figure(t, `<svg viewBox="0 0 ${W} ${h}" role="img" aria-label="${t.plain(title)}">${out.join("")}</svg>`, title, legend);
+}
+
+// ---- 部品: 図の札 ----
+
+/** 札の幅。札を置く側は、この幅で字や線をよける */
+const chipWidth = (t: TextRender, mark: string) => inkWidth(t.shown(mark), 12) + 12;
+
+/** 図の中の印の札（説明の「論点の場所」）。字の幅に合わせた枠と字。x は札の中心 */
+function markChip(t: TextRender, cx: number, y: number, mark: string): string {
+  const w = chipWidth(t, mark);
+  return `<g class="mchip" data-mark="${t.plain(mark)}"><rect x="${(cx - w / 2).toFixed(1)}" y="${y}" width="${w.toFixed(1)}" height="20" rx="4"/><text x="${cx.toFixed(1)}" y="${y + 14}" text-anchor="middle">${t.plain(mark)}</text></g>`;
 }
 
 // ---- 部品: 流れ ----
@@ -331,8 +399,13 @@ function flow(t: TextRender, b: FlowBlock): string {
     if (n.sub !== undefined) svg.push(`<text x="${cx.toFixed(1)}" y="${y + 44}" text-anchor="middle" class="${cls("fs", n.change)}">${t.plain(n.sub)}</text>`);
   };
   const xOf = (i: number) => i * (FLOW_BW + FLOW_GAP);
-  b.nodes.forEach((n, i) => box(xOf(i), FLOW_TOP, n, "node"));
+  b.nodes.forEach((n, i) => {
+    box(xOf(i), FLOW_TOP, n, "node");
+    // 箱の札は箱の上の余白に置く。矢印の字は箱の間の上にあり、札の幅（12字）は箱の幅に収まるので重ならない
+    if (n.mark !== undefined) svg.push(markChip(t, xOf(i) + FLOW_BW / 2, 4, n.mark));
+  });
   const y = FLOW_TOP + FLOW_BH / 2;
+  let edgeMarked = false;
   b.edges.forEach((e, i) => {
     const x1 = xOf(i) + FLOW_BW;
     const x2 = xOf(i + 1);
@@ -340,19 +413,26 @@ function flow(t: TextRender, b: FlowBlock): string {
     svg.push(`<line x1="${(x1 + 2).toFixed(1)}" y1="${y}" x2="${(x2 - 6).toFixed(1)}" y2="${y}" class="${c}" data-flow-edge${mark(e.change)}/><path d="M${(x2 - 2).toFixed(1)},${y} l-8,-5 v10 z" class="${c} head"/>`);
     // 矢印の字は箱の列の上に置く。矢印の間（64）より長い字も、箱の上の余白に収まる
     svg.push(`<text x="${((x1 + x2) / 2).toFixed(1)}" y="${FLOW_TOP - 9}" text-anchor="middle" class="${cls("ft", e.change)}">${t.plain(e.text)}</text>`);
+    // 矢印の札は箱の列の下、矢印の間の中ほどに置く（上は矢印の字が使っている）
+    if (e.mark !== undefined) {
+      svg.push(markChip(t, (x1 + x2) / 2, FLOW_TOP + FLOW_BH + 4, e.mark));
+      edgeMarked = true;
+    }
   });
-  let h = FLOW_TOP + FLOW_BH + 8;
+  let h = FLOW_TOP + FLOW_BH + (edgeMarked ? 32 : 8);
   if (b.side) {
     const x = xOf(b.side.at);
     const sy = FLOW_TOP + FLOW_BH + 56;
     box(x, sy, b.side, "side");
+    // 枝の箱の上は矢印が通るので、札は箱の下に置く
+    if (b.side.mark !== undefined) svg.push(markChip(t, x + FLOW_BW / 2, sy + FLOW_BH + 4, b.side.mark));
     const cx = x + FLOW_BW / 2;
     const c = cls("fa", b.side.change);
     svg.push(`<line x1="${cx.toFixed(1)}" y1="${FLOW_TOP + FLOW_BH + 2}" x2="${cx.toFixed(1)}" y2="${sy - 6}" class="${c}"/><path d="M${cx.toFixed(1)},${sy - 2} l-5,-8 h10 z" class="${c} head"/>`);
     // 矢印の字は矢印の右に置き、右の端を越えるなら左に置く
     const right = cx + 10 + inkWidth(t.shown(b.side.edge), 12) <= W - 2;
     svg.push(`<text x="${(right ? cx + 10 : cx - 10).toFixed(1)}" y="${FLOW_TOP + FLOW_BH + 33}"${right ? "" : ' text-anchor="end"'} class="${cls("ft", b.side.change)}">${t.plain(b.side.edge)}</text>`);
-    h = sy + FLOW_BH + 8;
+    h = sy + FLOW_BH + (b.side.mark === undefined ? 8 : 32);
   }
   const changes = new Set([...b.nodes, ...b.edges, ...(b.side ? [b.side] : [])].map((x) => x.change));
   const legend = CHANGES.filter((c) => changes.has(c))
@@ -366,10 +446,190 @@ function flow(t: TextRender, b: FlowBlock): string {
   );
 }
 
-function block(t: TextRender, b: Block): string {
+// ---- 部品: やりとり ----
+
+const SEQ_HEAD = 40; // 相手の箱の高さ
+const SEQ_STEP = 44; // 矢印1本の高さ
+const MESSAGE_LABEL: Record<MessageKind, string> = { call: "呼び出し（実線）", return: "応答（点線）", async: "非同期（点線）" };
+
+/** 相手を左から右へ並べ、矢印を書いた順に上から下へ描く。同期の呼び出しは実線、応答と非同期は点線 */
+function sequence(t: TextRender, b: SequenceBlock): string {
+  const col = W / b.actors.length;
+  const bw = Math.min(col - 24, FLOW_BW);
+  const cx = (i: number) => col * i + col / 2;
+  const fg: string[] = [];
+  const inks: Ink[] = [];
+  b.actors.forEach((a, i) => {
+    fg.push(`<rect x="${(cx(i) - bw / 2).toFixed(1)}" y="0" width="${bw.toFixed(1)}" height="${SEQ_HEAD}" rx="6" class="fb" data-actor/>`);
+    fg.push(`<text x="${cx(i).toFixed(1)}" y="25" text-anchor="middle" class="fl">${t.plain(a)}</text>`);
+  });
+  b.messages.forEach((m, k) => {
+    const y = SEQ_HEAD + 30 + k * SEQ_STEP;
+    const x1 = cx(m.from);
+    const x2 = cx(m.to);
+    const dir = x2 > x1 ? 1 : -1;
+    const tip = x2 - dir * 2;
+    const head =
+      m.kind === "return"
+        ? `<path d="M${(tip - dir * 9).toFixed(1)},${y - 5} L${tip.toFixed(1)},${y} L${(tip - dir * 9).toFixed(1)},${y + 5}" class="sa open"/>`
+        : `<path d="M${tip.toFixed(1)},${y} l${-dir * 9},-5 v10 z" class="sa head"/>`;
+    fg.push(`<g data-message data-kind="${m.kind}"><line x1="${x1.toFixed(1)}" y1="${y}" x2="${(tip - dir * 3).toFixed(1)}" y2="${y}" class="sa ${m.kind}"/>${head}</g>`);
+    const mid = (x1 + x2) / 2;
+    const w = inkWidth(t.shown(m.text), 12);
+    fg.push(`<text x="${mid.toFixed(1)}" y="${y - 7}" text-anchor="middle" class="et">${t.plain(m.text)}</text>`);
+    inks.push(inkAt(mid - w / 2, y - 7, w, 12));
+    if (m.mark !== undefined) {
+      const cw = chipWidth(t, m.mark);
+      // 札は字の右に置く。図の右端を越えるときは字の左に置く
+      const right = mid + w / 2 + 8 + cw / 2;
+      const chipX = right + cw / 2 <= W - 2 ? right : mid - w / 2 - 8 - cw / 2;
+      fg.push(markChip(t, chipX, y - 24, m.mark));
+      inks.push({ x1: chipX - cw / 2, x2: chipX + cw / 2, y1: y - 24, y2: y - 4 });
+    }
+  });
+  const h = SEQ_HEAD + 30 + (b.messages.length - 1) * SEQ_STEP + 20;
+  // 生存線は字と札をよけて切る（timeline の目盛りと同じ）
+  const lines = b.actors.map((_, i) => verticalLine(cx(i), SEQ_HEAD, h, inks, "life"));
+  const kinds = new Set(b.messages.map((m) => m.kind));
+  const legend = MESSAGE_KINDS
+    .filter((k) => kinds.has(k))
+    .map((k) => `<span class="lgi" data-legend="${k}"><span class="ls msg ${k}"></span>${MESSAGE_LABEL[k]}</span>`)
+    .join("");
+  return figure(t, `<svg viewBox="0 0 ${W} ${h}" role="img" aria-label="${t.plain(b.title)}">${lines.join("")}${fg.join("")}</svg>`, b.title, `<p class="lg" data-legend>${legend}</p>`);
+}
+
+// ---- 部品: 状態 ----
+
+const ST_LEFT = 36; // 最初の状態を指す点の幅
+const ST_BW = (W - ST_LEFT - FLOW_GAP * 4) / 5;
+const ST_LEVEL = 26; // 遷移の線の段の高さ
+// 箱と最初の段の間。外の段の足が内の段の線と交わる点を矢じりから離し、交わる線を矢と読み違えさせない
+const ST_GAP = 26;
+
+/** 状態を左から右へ並べ、前へ進む遷移を箱の上、戻る遷移を箱の下に、段を分けた折れ線で描く */
+function state(t: TextRender, b: StateBlock): string {
+  const xOf = (i: number) => ST_LEFT + i * (ST_BW + FLOW_GAP);
+  // 箱ごと、上と下ごとに、線の出入りする位置を散らす
+  const ports = new Map<string, number[]>();
+  const portKey = (box: number, up: boolean) => `${box}:${up ? "u" : "d"}`;
+  b.transitions.forEach((tr, n) => {
+    const up = tr.to > tr.from;
+    for (const box of [tr.from, tr.to]) {
+      const k = portKey(box, up);
+      ports.set(k, [...(ports.get(k) ?? []), n]);
+    }
+  });
+  const portX = (box: number, up: boolean, n: number) => {
+    const list = ports.get(portKey(box, up)) ?? [n];
+    const order = list.filter((x, i) => list.indexOf(x) === i);
+    const k = order.indexOf(n);
+    return xOf(box) + ST_BW / 2 + (k - (order.length - 1) / 2) * 22;
+  };
+  type Route = { n: number; up: boolean; xa: number; xb: number; level: number };
+  // 札は字の右に置く。字と札の幅が箱の間隔より広く、外の段の線の足をよけきれない遷移だけ、札を字の上（下の線では下）に積む
+  const stacked = new Set<number>();
+  const evW = (n: number) => inkWidth(t.shown(b.transitions[n]?.event ?? ""), 12);
+  const labelW = (n: number) => {
+    const mark = b.transitions[n]?.mark;
+    if (mark === undefined) return evW(n);
+    return stacked.has(n) ? Math.max(evW(n), chipWidth(t, mark)) : evW(n) + 8 + chipWidth(t, mark);
+  };
+  const routes: Route[] = b.transitions.map((tr, n) => {
+    const up = tr.to > tr.from;
+    return { n, up, xa: portX(tr.from, up, n), xb: portX(tr.to, up, n), level: 0 };
+  });
+  const labelX = new Map<number, number>();
+  /** 片側（上か下）の段と字の位置を決め、よけきれなかった遷移を返す */
+  const layout = (side: Route[]): number[] => {
+    // 段は、短い遷移から順に、字も含めた横の幅が重ならない一番低い段に置く
+    const span = (r: Route) => {
+      const mid = (r.xa + r.xb) / 2;
+      const lw = labelW(r.n);
+      return { x1: Math.min(r.xa, r.xb, mid - lw / 2) - 6, x2: Math.max(r.xa, r.xb, mid + lw / 2) + 6 };
+    };
+    const taken: { x1: number; x2: number }[][] = [];
+    for (const r of [...side].sort((p, q) => span(p).x2 - span(p).x1 - (span(q).x2 - span(q).x1))) {
+      const sp = span(r);
+      let level = 0;
+      while ((taken[level] ?? []).some((o) => o.x1 < sp.x2 && sp.x1 < o.x2)) level++;
+      taken[level] = [...(taken[level] ?? []), sp];
+      r.level = level;
+    }
+    // 外の段の線の縦の足は内の段の高さを通るので、内の段の字はその足をよける。
+    // 真ん中から始め、よけられなければ足の左右に寄せた位置のうち、真ん中に近いものを選ぶ
+    const placed: { level: number; x1: number; x2: number }[] = [];
+    const failed: number[] = [];
+    for (const r of side) {
+      const lw = labelW(r.n);
+      const legs = side.filter((o) => o.level > r.level).flatMap((o) => [o.xa, o.xb]);
+      const center = (r.xa + r.xb) / 2 - lw / 2;
+      const fits = (tx: number) =>
+        tx >= 2 &&
+        tx + lw <= W - 2 &&
+        legs.every((f) => f < tx - 4 || f > tx + lw + 4) &&
+        placed.every((p) => p.level !== r.level || p.x2 + 8 < tx || tx + lw + 8 < p.x1);
+      const candidates = [center, ...legs.flatMap((f) => [f + 6, f - 6 - lw])].sort((p, q) => Math.abs(p - center) - Math.abs(q - center));
+      const tx = candidates.find(fits);
+      if (tx === undefined) failed.push(r.n);
+      placed.push({ level: r.level, x1: tx ?? center, x2: (tx ?? center) + lw });
+      labelX.set(r.n, tx ?? center);
+    }
+    return failed;
+  };
+  for (const up of [true, false]) {
+    const side = routes.filter((r) => r.up === up);
+    const failed = layout(side).filter((n) => b.transitions[n]?.mark !== undefined);
+    if (failed.length === 0) continue;
+    for (const n of failed) stacked.add(n);
+    layout(side);
+  }
+  // 札を積んだ遷移のある側は、段を札の分だけ高くする
+  const levelH = (up: boolean) => (routes.some((r) => r.up === up && stacked.has(r.n)) ? ST_LEVEL + 24 : ST_LEVEL);
+  const upLevels = Math.max(0, ...routes.filter((r) => r.up).map((r) => r.level + 1));
+  const downLevels = Math.max(0, ...routes.filter((r) => !r.up).map((r) => r.level + 1));
+  const top = ST_GAP - 2 + upLevels * levelH(true);
+  const bottom = top + FLOW_BH;
+  const h = bottom + ST_GAP - 2 + downLevels * levelH(false);
+  const out: string[] = [];
+  b.states.forEach((s, i) => {
+    const x = xOf(i);
+    const attr = `${i === 0 ? " data-initial" : ""}${s.final ? " data-final" : ""}`;
+    out.push(`<rect x="${x.toFixed(1)}" y="${top}" width="${ST_BW.toFixed(1)}" height="${FLOW_BH}" rx="10" class="fb" data-state${attr}/>`);
+    if (s.final) out.push(`<rect x="${(x + 4).toFixed(1)}" y="${top + 4}" width="${(ST_BW - 8).toFixed(1)}" height="${FLOW_BH - 8}" rx="7" class="fb"/>`);
+    out.push(`<text x="${(x + ST_BW / 2).toFixed(1)}" y="${top + 33}" text-anchor="middle" class="fl">${t.plain(s.label)}</text>`);
+  });
+  // 最初の状態を指す点と矢印
+  const cy = top + FLOW_BH / 2;
+  out.push(`<circle cx="8" cy="${cy}" r="6" class="sa head"/><line x1="14" y1="${cy}" x2="${ST_LEFT - 8}" y2="${cy}" class="sa call"/><path d="M${ST_LEFT - 2},${cy} l-8,-5 v10 z" class="sa head"/>`);
+  for (const r of routes) {
+    const tr = b.transitions[r.n];
+    if (tr === undefined) continue;
+    const ly = r.up ? top - ST_GAP - r.level * levelH(true) : bottom + ST_GAP + r.level * levelH(false);
+    const y0 = r.up ? top : bottom;
+    const dir = r.up ? 1 : -1; // 矢じりは箱に向かう。上の線は下向き、下の線は上向き
+    out.push(
+      `<g data-transition><path d="M${r.xa.toFixed(1)},${y0} V${ly} H${r.xb.toFixed(1)} V${(y0 - dir * 8).toFixed(1)}" class="sa call" fill="none"/><path d="M${r.xb.toFixed(1)},${y0 - dir * 2} l-5,${-dir * 8} h10 z" class="sa head"/></g>`,
+    );
+    const tx = labelX.get(r.n) ?? (r.xa + r.xb) / 2 - labelW(r.n) / 2;
+    // 字は線の上（上の線）か下（下の線）に置き、線と重ねない
+    const base = r.up ? ly - 5 : ly + 15;
+    out.push(`<text x="${tx.toFixed(1)}" y="${base}" class="et">${t.plain(tr.event)}</text>`);
+    if (tr.mark !== undefined) {
+      const cw = chipWidth(t, tr.mark);
+      if (!stacked.has(r.n)) out.push(markChip(t, tx + evW(r.n) + 8 + cw / 2, base - 14, tr.mark));
+      else out.push(markChip(t, tx + cw / 2, r.up ? base - 38 : base + 6, tr.mark));
+    }
+  }
+  const legend = b.states.some((s) => s.final)
+    ? `<p class="lg" data-legend><span class="lgi" data-legend="initial"><span class="ls init"></span>最初の状態</span><span class="lgi" data-legend="final"><span class="ls final"></span>終わりの状態</span></p>`
+    : `<p class="lg" data-legend><span class="lgi" data-legend="initial"><span class="ls init"></span>最初の状態</span></p>`;
+  return figure(t, `<svg viewBox="0 0 ${W} ${h}" role="img" aria-label="${t.plain(b.title)}">${out.join("")}</svg>`, b.title, legend);
+}
+
+function block(t: TextRender, b: Block, sectionId: string): string {
   switch (b.type) {
     case "table":
-      return table(t, b);
+      return table(t, b, sectionId);
     case "cards":
       return cards(t, b);
     case "checklist":
@@ -389,10 +649,16 @@ function block(t: TextRender, b: Block): string {
             `<div class="vs${p.pick ? " pick" : ""}"${p.pick ? " data-pick" : ""}><div class="vh">${p.pick ? '<span class="pickt">推す</span>' : ""}<b>${t.html(p.title)}</b><span>${t.html(p.point)}</span></div>${figure(t, timeline(t, b.axis, p.rows, p.title), undefined)}</div>`,
         )
         .join("")}${timeLegend(b.axis, b.items.flatMap((p) => p.rows))}</div>`;
+    case "decide":
+      return decide(t, b);
     case "bars":
       return bars(t, b.title, b.unit, b.items);
     case "flow":
       return flow(t, b);
+    case "sequence":
+      return sequence(t, b);
+    case "state":
+      return state(t, b);
     default:
       b satisfies never;
       return "";
@@ -442,7 +708,7 @@ svg{min-width:900px;width:100%;max-width:1600px;height:auto;font-family:var(--fo
 .mk{fill:var(--accent)}.mk.bad,.mt.bad{fill:var(--bad)}.mt{font-size:${FS}px;fill:var(--fg)}.tick{stroke:var(--accent);stroke-width:2}
 .vss{display:flex;flex-direction:column;gap:10px}.vs{border:1px solid var(--line);border-radius:8px;padding:10px;background:var(--surface)}.vs figure{border:0;padding:4px 0 0}
 .vs.pick{border:2px solid var(--accent)}.vh{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}.vh span{color:var(--muted);font-size:.9rem}
-.vh .pickt{background:var(--accent);color:var(--surface);border-radius:4px;padding:0 6px;font-size:.78rem;font-weight:700}
+.vh .pickt,.opt .pickt{background:var(--accent);color:var(--surface);border-radius:4px;padding:0 6px;font-size:.78rem;font-weight:700}
 .fb{fill:var(--surface);stroke:var(--muted)}.fb.add{stroke:var(--good);stroke-width:2.5}.fb.remove{stroke:var(--bad);stroke-width:2;stroke-dasharray:6 4}.fb.modify{stroke:var(--fg);stroke-width:3.5}
 .fl{font-size:${FS}px;font-weight:700;fill:var(--fg)}.fs,.ft{font-size:12px;fill:var(--muted)}
 .fa{stroke:var(--muted);stroke-width:1.5}.fa.head{fill:var(--muted);stroke:none}
@@ -454,6 +720,14 @@ svg{min-width:900px;width:100%;max-width:1600px;height:auto;font-family:var(--fo
 .ls{display:inline-block}.ls.mark,.ls.bad{width:10px;height:10px;margin:0 2px;transform:rotate(45deg);background:var(--accent)}.ls.bad{background:var(--bad)}
 .ls.tick{width:2px;height:8px;background:var(--accent)}.ls.mine{width:20px;height:12px;border-radius:3px;background:var(--accent-soft);border:1px solid var(--accent)}.ls.today{width:2px;height:14px;background:var(--ask)}
 .sw{display:inline-block;width:20px;height:12px;border:2px solid;border-radius:3px}.sw.add{border-color:var(--good)}.sw.remove{border-color:var(--bad);border-style:dashed}.sw.modify{border-color:var(--fg);border-width:3.5px}
+.terms{display:grid;grid-template-columns:max-content 1fr;gap:2px 14px;margin:0;padding:8px 12px;background:var(--surface);border:1px solid var(--line);border-radius:6px;font-size:.88rem}.terms dt{font-weight:700}.terms dd{margin:0}
+.decide td{vertical-align:middle}.decide .opts{display:flex;flex-wrap:wrap;gap:6px 18px}.opt{display:inline-flex;align-items:center;gap:6px}.opt .box{display:inline-block;width:14px;height:14px;border:2px solid var(--accent);border-radius:3px}.opt[data-pick]{font-weight:700}.decide .due{white-space:nowrap;width:1%;color:var(--ask);font-weight:700}
+.cqa{list-style:none;padding-left:0!important}.cqa li{margin:2px 0}.cqa .arrow{color:var(--muted);margin:0 6px}
+.bar.assumed{fill:none;stroke:var(--muted);stroke-width:1.5;stroke-dasharray:5 4}.bar.mine.assumed,.bar.pick.assumed{fill:none;stroke:var(--accent)}.mk.assumed{fill:var(--surface);stroke:var(--accent);stroke-width:2;stroke-dasharray:3 2}
+.mchip rect{fill:var(--surface);stroke:var(--bad);stroke-width:1.5}.mchip text{font-size:12px;font-weight:700;fill:var(--bad)}
+.sa{stroke:var(--fg);stroke-width:1.5}.sa.head{fill:var(--fg);stroke:none}.sa.open{fill:none}.sa.return,.sa.async{stroke-dasharray:6 4}.life{stroke:var(--line);stroke-width:1.5}.et{font-size:12px;fill:var(--fg)}
+.ls.assumed{width:20px;height:12px;border:1.5px dashed var(--muted);border-radius:3px}.ls.msg{width:22px;height:0;border-top:2px solid var(--fg)}.ls.msg.return,.ls.msg.async{border-top-style:dashed}
+.ls.init{width:10px;height:10px;border-radius:50%;background:var(--fg)}.ls.final{width:20px;height:12px;border:3px double var(--muted);border-radius:4px}
 section.key{background:var(--accent-soft);border-radius:10px;padding:14px 16px}section.key h2{font-size:1.2rem}
 a{color:var(--accent)}code{font-size:.85em}.src code{font-size:1em}
 `;
@@ -464,18 +738,20 @@ export function renderHtml(doc: Doc): string {
   const chips = [...frontOf(doc).map(([k, v]): [string, string] => [FRONT_LABEL[k], v]), ...doc.meta];
   const meta = chips.length > 0 ? `<ul class="meta">${chips.map(([k, v]) => `<li><b>${t.html(k)}</b>${t.html(v)}</li>`).join("")}</ul>` : "";
   const secs = doc.sections.map((s, i) => {
-    const body = s.blocks.map((b) => block(t, b)).join("");
+    const body = s.blocks.map((b) => block(t, b, s.id)).join("");
     const src = s.src === undefined ? "" : `<p class="src">${t.html(s.src)}</p>`;
     const key = s.key ? ' class="key" data-key' : "";
     return `<section id="${escapeHtml(s.id)}"${key}><h2><span class="no">${i + 1}</span>${t.html(s.head)}</h2>${body}${src}</section>`;
   });
   const src = doc.src === undefined ? "" : `<p class="src">${t.html(doc.src)}</p>`;
+  const docTerms = termsOfDoc(doc);
+  const termsHtml = docTerms === undefined ? "" : terms(t, docTerms);
   return `<!doctype html>
 <html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${t.plain(doc.title)}</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&display=swap">
 <style>${CSS}</style></head><body><div class="wrap">
-<header><h1>${t.html(doc.title)}</h1><p class="lead">${t.html(doc.lead)}</p>${meta}${src}</header>
+<header><h1>${t.html(doc.title)}</h1><p class="lead">${t.html(doc.lead)}</p>${meta}${termsHtml}${src}</header>
 ${secs.join("\n")}
 </div></body></html>
 `;
