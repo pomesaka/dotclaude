@@ -2,7 +2,7 @@
 
 > **TL;DR**: モデルが自分では知りえないことだけを、具体的に、理由を添えて書く。強い語、繰り返し、検証や徹底の念押しは、今のモデルでは過剰な動作を招くので書かない。例外を許さない規則は、文で強めずにhookで強制する。
 
-`CLAUDE.md`、`rules/`、スキル、エージェント、`docs/`の文書を書くときと、APIに渡すプロンプトを書くときに読む。対象はClaude Opus 5.5、Fable 5.2と、それ以降のモデル。
+`CLAUDE.md`、`rules/`、スキル、エージェント、`docs/`の文書を書くときと、APIに渡すプロンプトを書くときに読む。対象はClaude Opus 5.5、Fable 5.2と、それ以降のモデル。サブエージェントに使うSonnet 5.5とHaiku 5.5で違う点は「小さいモデルに任せるとき」にある。
 
 この文書は、ほかの文書を書く基準になる。モデルが変わったら、末尾の出典を読み直して直す。書き直す前の版は`archive/2026-11-16/docs/`に、原則にまとめたときに消えた元の文は[archive/prompt-engineering-2026-11-27.md](archive/prompt-engineering-2026-11-27.md)にある。
 
@@ -64,6 +64,15 @@
 | 「答えたことは済んだものとして扱う」「考えずに直接答える」 | 自分の誤りを指摘しなくなる。考える量は変わらない | 書かない。考える量はeffortで変える |
 | 文脈の残量の管理、同じ規則の再掲、会話の途中での規則の言い直し | 多くのモデルは100万トークンの文脈を持ち、圧縮は自動で起きる。`CLAUDE.md`は圧縮の後に読み直される | 無関係な作業の間で会話を分ける |
 
+## 小さいモデルに任せるとき
+
+`subagent-delegation.md`の基準でSonnet 5.5かHaiku 5.5に任せる依頼文とエージェントの定義では、上の表の初めの2行が逆に働く。どちらもeffortが低いほど起きる。
+
+- 変更を確かめずに「直した」と報告する（Sonnet 5.5はlow、Haiku 5.5はlowとmedium）。変更を通る確かめ（テスト、型検査、build、変えたコマンドの実行）を走らせること、構文の確認だけでは済んだと扱わないことを書く
+- 頼んだことが終わる前に止まり、作業を返してくる（Sonnet 5.5はlowとmedium、Haiku 5.5はlow）。頼んだことが全部済むまで続け、先へ進めないときだけ止まることを書く
+
+Sonnet 5.5は、案や計画だけを頼まれても作り始めることがある。案が欲しい依頼には「案を返したら止まる」と書く。effortがxhighかmaxのSonnet 5.5は、頼まれなくてもレビューのサブエージェントを立てる。レビューを頼まない依頼には「頼まれていなければレビューのサブエージェントを立てない」と書く。Anthropicの測定では、この1文で費用が約3分の1減り、質は変わらなかった。
+
 ## 指示にするか、強制するか
 
 `CLAUDE.md`、スキル、プロンプトに書いたことは文脈で、従うかどうかはモデルが決める。ほとんどの場合は、それでよい。ほぼすべての指針には例外があり、目の前のコードを読んだモデルのほうが、前もって書いた規則より正しく判断できる。
@@ -105,6 +114,7 @@
 - 指示、文脈、例、入力が混ざるときは、種類ごとにXMLのタグで囲む。システムプロンプトをタグで構造化したら、user messageに入れるデータも同じくタグで囲む
 - 役割は1文で足りる。経歴や褒め言葉は書かない
 - 利用者が貼り付けた文章は、利用者自身の言葉と区別できるように囲み、その中の指示には、利用者の言葉が求めたときだけ従うと書く
+- 利用者の文は、`tool_result`の中に入れず、userの番に置く。ハーネスからの知らせは、systemの別のメッセージにする。Sonnet 5.5とHaiku 5.5は、`tool_result`の中や直後に届いた利用者の文を、プロンプトの注入として扱うことがある
 - 画面のデザインは、「AIらしい見た目を避ける」のような一般的な指示では、別の既定に入れ替わるだけになる。避けたい具体的な形を名前で挙げる
 
 ## 維持のしかた
@@ -119,9 +129,9 @@
 
 ## 出典
 
-2026-11-16に確認した。
+2026-11-16に確認し、2026-12-05にPrompting best practices、Opus 5.5、Sonnet 5.5、Haiku 5.5のページを読み直した。
 
 - [Prompting best practices](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices)（Anthropic。全モデルに共通の指針）
-- [Prompting Claude Opus 5](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-opus-5)、[Opus 5.5](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-opus-5-5)、[Fable 5.2](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-fable-5-2)（モデルごとの違い）
+- [Prompting Claude Opus 5](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-opus-5)、[Opus 5.5](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-opus-5-5)、[Fable 5.2](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-fable-5-2)、[Sonnet 5.5](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-sonnet-5-5)、[Haiku 5.5](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/prompting-claude-haiku-5-5)（モデルごとの違い）
 - [Best practices for Claude Code](https://code.claude.com/docs/en/best-practices)（「What you can stop doing」の表と、指示と強制の使い分け）
 - [How Claude remembers your project](https://code.claude.com/docs/en/memory)（`CLAUDE.md`、`@`での読み込み、`rules/`）
