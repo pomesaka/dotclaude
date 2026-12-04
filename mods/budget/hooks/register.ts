@@ -1,10 +1,17 @@
-import type { EngineInterface, Register, SessionRateLimit } from 'claude-code'
+import type { EngineInterface, Register, SessionRateLimit, Timer } from 'claude-code'
 
 import { type Budget, budgetOf, isSameNotice, judge, parseSet, reachedMessage, reachedToast } from './budget'
+import { IDLE_MS, TICK_MS, WAKE_KEY, decideWake, idleSinceAfter, recordSample, wakeLogOf, wakeMessage } from './wake'
 
 // $.store のキー。予算は 1 つだけなので、セッションで分けない。
 // WHY $.store: 予算を置くセッションと、使用率を測って越えたと気づくセッションが別になりうる
 const KEY = 'budget'
+
+// 止まり始めた時刻。null は番の途中（busy、waiting）。
+// WHY モジュールの変数: 読み込み直すと消えるが、セッションは idle で始まり、読み込みでは session.state が来ないので、
+// 読み込んだ時刻から数え直せば足りる。$.store に持つと、閉じたセッションの古い時刻で、開き直した直後に送ってしまう
+let idleSince: number | null = null
+let ticker: Timer | null = null
 
 const SET_TOOL_NAME = 'set_budget'
 const SET_TOOL = 'mcp__budget__set_budget'
@@ -68,6 +75,29 @@ const deliver = async ($: EngineInterface, budget: Budget, percentUsed: number, 
   await finish($, budget, percentUsed, at, sent !== null && sent.isDelivered)
 }
 
+// 予算の枠の測り値を、起こす知らせの控えに足す
+const recordMeasured = async ($: EngineInterface, rateLimits: SessionRateLimit[]): Promise<void> => {
+  const before = wakeLogOf(await $.store.get(WAKE_KEY))
+  const after = recordSample(before, await load($), rateLimits, await $.clock.now())
+  if (after !== null && after !== before) await $.store.set(WAKE_KEY, after)
+}
+
+// 見回り: 予算を置いたセッションが止まったまま IDLE_MS たっていれば、続きに入るよう送る
+const tick = async ($: EngineInterface): Promise<void> => {
+  const budget = await load($)
+  const log = wakeLogOf(await $.store.get(WAKE_KEY))
+  const now = await $.clock.now()
+  const decided = decideWake({ budget, log, me: await $.session.id(), idleSince, idleMs: IDLE_MS, now })
+  if (budget === null || decided.kind !== 'wake') return
+  // WHY 送った時刻から数え直す: 送った文で始まる番が終わるまでと、送信が落とされて番が始まらなかったときに、
+  // 次の見回りで送り直さないため。番が始まれば session.state で消え、終わった時刻から数え直す
+  idleSince = now
+  // WHY 待たない: 送信は、送った文の番が終わるまで返らない（deliver と同じ）。見回りを詰まらせない
+  void $.prompt
+    .submit({ text: wakeMessage(budget, decided, now) })
+    .catch((error: unknown) => $.ui.toast(`budget: 止まったセッションを起こせなかった: ${String(error)}`, { timeoutMs: 10_000 }))
+}
+
 const onMeasured = async ($: EngineInterface, rateLimits: SessionRateLimit[]): Promise<void> => {
   const budget = await load($)
   const now = await $.clock.now()
@@ -88,6 +118,12 @@ export const register: Register = on => {
     await $.tool.register({ name: SET_TOOL_NAME, description: SET_TOOL_DESCRIPTION, inputSchema: SET_TOOL_SCHEMA, isDeferred: false })
     await $.tool.register({ name: CLEAR_TOOL_NAME, description: CLEAR_TOOL_DESCRIPTION, inputSchema: EMPTY_SCHEMA, isDeferred: false })
     await $.tool.register({ name: READ_TOOL_NAME, description: READ_TOOL_DESCRIPTION, inputSchema: EMPTY_SCHEMA, isDeferred: false })
+    idleSince = await $.clock.now()
+    ticker?.cancel()
+    ticker = $.clock.every(TICK_MS, () => {
+      // WHY toast で出す: 見回りが落ちると、止まったセッションを誰も起こさないまま気づかない
+      void tick($).catch((error: unknown) => $.ui.toast(`budget: 止まったセッションを見回れなかった: ${String(error)}`, { timeoutMs: 10_000 }))
+    })
     return next(e)
   })
 
@@ -103,6 +139,7 @@ export const register: Register = on => {
     const budget = await loadLive($)
     if (budget === null) return { result: 'No budget was set.' }
     await $.store.delete(KEY)
+    await $.store.delete(WAKE_KEY)
     return { result: `Removed the budget: ${budget.kind} at ${budget.percent}%.` }
   }).catch(($, e, next) => (next.called ? next(e) : { deny: `clear_budget failed: ${next.error.message}` }))
 
@@ -114,11 +151,20 @@ export const register: Register = on => {
 
   // どのセッションでも、使用率の枠が動いたら予算と比べる
   on('session.measure', async ($, e, next) => {
-    if (e.changed.includes('rateLimits')) await onMeasured($, e.rateLimits)
+    if (e.changed.includes('rateLimits')) {
+      await recordMeasured($, e.rateLimits)
+      await onMeasured($, e.rateLimits)
+    }
     return next(e)
   }).catch(($, e, next) => {
     // WHY toast で出す: 判定が落ちると、予算が効かないまま誰も気づかない。測りのたびに出るが、落ちること自体が直すべき不具合なので抑えない
     $.ui.toast(`budget: 使用率と予算を比べられなかった: ${next.error.message}`, { timeoutMs: 10_000 })
     return next.called ? { changed: e.changed } : next(e)
+  })
+
+  // 止まり始めた時刻を持つ。番の途中に変わったら数え直す
+  on('session.state', async ($, e, next) => {
+    idleSince = idleSinceAfter(idleSince, e.status, await $.clock.now())
+    return next(e)
   })
 }

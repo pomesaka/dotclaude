@@ -37,9 +37,26 @@ export const world = (on: On, given: Given = {}) => {
   })
   const submitted: string[] = []
   const sent: { to: string; text: string }[] = []
+  // テストが advance() で進める時刻
+  let now = given.now ?? NOW
+  // $.clock.every が頼んだ待ち時間（ミリ秒）。1 周期ごとに 1 つ増える
+  const periods: number[] = []
+  // いま待っている周期を終わらせる関数。null は、待っている周期が無い
+  let releasePeriod: (() => void) | null = null
 
   on('session.id', () => ({ value: ME }))
-  on('clock.now', () => ({ value: given.now ?? NOW }))
+  on('session.start', (_$, e) => ({ cwd: e.cwd }))
+  on('session.state', (_$, e) => ({ status: e.status }))
+  on('clock.now', () => ({ value: now }))
+  // 周期は、テストが tick() を呼ぶまで終わらない
+  on(
+    'clock.every',
+    (_$, e) =>
+      new Promise<{ value: undefined }>(resolve => {
+        periods.push(e.ms)
+        releasePeriod = () => resolve({ value: undefined })
+      }),
+  )
   on('tool.register', (_$, e) => ({ value: { tool: e.name } }))
   on('session.usage', () => ({ value: { startedAt: 0, context: { window: 200_000 }, rateLimits: given.rateLimits ?? [] } }))
   on('session.measure', (_$, e) => ({ changed: e.changed }))
@@ -72,8 +89,27 @@ export const world = (on: On, given: Given = {}) => {
     sent.push({ to: e.to, text: e.text })
     return given.isDelivered === false ? { isDelivered: false, reason: 'gone' } : { isDelivered: true }
   })
-  return { store, toasts, toasted, submitted, sent, release }
+  return {
+    store,
+    toasts,
+    toasted,
+    submitted,
+    sent,
+    release,
+    periods,
+    advance: (ms: number): void => {
+      now += ms
+    },
+    // 時間を 1 周期ぶん進める。タイマーの関数が 1 回走る
+    tick: (): void => {
+      const go = releasePeriod
+      releasePeriod = null
+      go?.()
+    },
+  }
 }
+
+export const START = { cwd: '/repo', surface: 'terminal', isInteractive: true } as const
 
 export const budget = (over: { [key: string]: unknown } = {}) => ({
   kind: 'seven_day',
