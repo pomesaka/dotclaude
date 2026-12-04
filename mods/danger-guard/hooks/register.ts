@@ -43,6 +43,14 @@ const blockReason = async ($: EngineInterface, danger: Danger, home: string | un
       }
       return null
     }
+    case 'directories': {
+      for (const { path, why } of danger.paths) {
+        // WHY 調べ損ねたら止める: 広い場所のディレクトリを移すと、ほかのアプリが置き場所を見失う。読み損ねでは通さない
+        const checked = await $.process.run(['test', '-d', path], { timeoutMs: 5_000 }).catch(() => null)
+        if (checked === null || checked.exitCode !== 1) return why
+      }
+      return null
+    }
     case 'match': {
       const matched = await matchedBy($, danger.argv)
       if (matched === null) return null

@@ -42,6 +42,9 @@ const SECRETS = ['.ssh', '.gnupg', '.aws', '.kube', '.docker', '.config/gh', 'Li
 const depthInHome = (path: string, home: string | undefined): number | null =>
   home === undefined || home === '' || !isWithin(path, home) ? null : path === home ? 0 : path.slice(home.length + 1).split('/').length
 
+// その道筋が、ホームの直下か（~/.zshrc、~/Documents）
+export const isTopOfHome = (path: string, home: string | undefined): boolean => home !== undefined && home !== '' && parentOf(path) === home
+
 // その道筋が、作業ディレクトリの中（作業ディレクトリそのものは除く）か
 export const isInsideProject = (path: string, project: string): boolean => path !== project && isWithin(path, project)
 
@@ -72,7 +75,7 @@ export const broadReason = (path: string, home: string | undefined, project: str
 // ホームの直下（~/.zshrc など）と、鍵や認証の情報を置くディレクトリの中
 export const preciousReason = (path: string, home: string | undefined, project: string): string | null => {
   if (home === undefined || home === '' || isInsideProject(path, project) || path === project) return null
-  if (parentOf(path) === home) return `a file at the top of your home (${path})`
+  if (isTopOfHome(path, home)) return `a file at the top of your home (${path})`
   const secret = SECRETS.find(dir => isWithin(path, `${home}/${dir}`))
   return secret === undefined ? null : `credentials (${path})`
 }

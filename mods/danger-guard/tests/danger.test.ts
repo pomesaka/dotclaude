@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
-import { commandLinesOf, dangersOf, isProtected, type Danger } from '../hooks/danger'
-import { segmentsOf, withoutHeredocs } from '../hooks/shell'
+import { ASK, commandLinesOf, dangersOf, isProtected, type Danger } from '../hooks/danger'
+import { heredocsOf, segmentsOf, withoutHeredocs, type Heredoc } from '../hooks/shell'
 
 // セッションの作業ディレクトリと、利用者のホーム
 const PLACE = { cwd: '/Users/p/github.com/o/app', home: '/Users/p' }
@@ -27,6 +27,7 @@ const HEREDOCS: { name: string; command: string; kept: string }[] = [
   { name: '字下げを許す形（<<-）', command: 'cat <<-EOF\n\ttext\n\tEOF\nls', kept: 'cat <<-EOF\nls' },
   { name: 'シェルに渡す中身は残す', command: 'bash <<EOF\nrm -rf /\nEOF', kept: 'bash <<EOF\nrm -rf /\nEOF' },
   { name: 'ヒアドキュメントが無ければ、そのまま', command: 'ls\npwd', kept: 'ls\npwd' },
+  { name: 'バックスラッシュで囲んだ目印の中身も除く', command: 'cat > a.md <<\\EOF\nrm -rf /\nEOF\nls', kept: 'cat > a.md <<\\EOF\nls' },
 ]
 
 for (const one of HEREDOCS) {
@@ -34,6 +35,54 @@ for (const one of HEREDOCS) {
     expect(withoutHeredocs(one.command)).toBe(one.kept)
   })
 }
+
+// heredocsOf が返す欄のうち、中身を除いたもの
+const HEREDOC_SHAPES: { name: string; command: string; heredocs: Omit<Heredoc, 'body'>[] }[] = [
+  { name: '囲まない目印', command: 'cat <<EOF\nx\nEOF', heredocs: [{ tag: 'EOF', isQuoted: false, isIndented: false, isForShell: false }] },
+  { name: '<< の後の空白', command: 'cat << EOF\nx\nEOF', heredocs: [{ tag: 'EOF', isQuoted: false, isIndented: false, isForShell: false }] },
+  { name: '一重引用符', command: "cat <<'EOF'\nx\nEOF", heredocs: [{ tag: 'EOF', isQuoted: true, isIndented: false, isForShell: false }] },
+  { name: '二重引用符', command: 'cat <<"EOF"\nx\nEOF', heredocs: [{ tag: 'EOF', isQuoted: true, isIndented: false, isForShell: false }] },
+  { name: 'バックスラッシュ', command: 'cat <<\\EOF\nx\nEOF', heredocs: [{ tag: 'EOF', isQuoted: true, isIndented: false, isForShell: false }] },
+  { name: '字下げを許す形', command: 'cat <<-EOF\n\tx\n\tEOF', heredocs: [{ tag: 'EOF', isQuoted: false, isIndented: true, isForShell: false }] },
+  { name: 'シェルに渡す', command: 'bash <<EOF\nx\nEOF', heredocs: [{ tag: 'EOF', isQuoted: false, isIndented: false, isForShell: true }] },
+  {
+    name: '1 行に 2 つ',
+    command: "cat <<'A' <<B\na\nA\nb\nB",
+    heredocs: [
+      { tag: 'A', isQuoted: true, isIndented: false, isForShell: false },
+      { tag: 'B', isQuoted: false, isIndented: false, isForShell: false },
+    ],
+  },
+  { name: 'here-string は、ヒアドキュメントでない', command: 'cat <<< "$(date)"', heredocs: [] },
+]
+
+for (const one of HEREDOC_SHAPES) {
+  test(`heredocsOf: ${one.name}`, async () => {
+    expect(heredocsOf(one.command).map(({ body: _body, ...rest }) => rest)).toEqual(one.heredocs)
+  })
+}
+
+test('heredocsOf: 1 行に 2 つ書いたヒアドキュメントの中身は、書いた順に続く', async () => {
+  expect(heredocsOf("cat <<'A' <<B\na1\na2\nA\nb\nB").map(heredoc => heredoc.body)).toEqual(['a1\na2', 'b'])
+})
+
+test('目印を囲んだヒアドキュメントは、中身が何でも止めない', async () => {
+  const chars = ['`', '$', '(', ')', '\\', '\n', 'a', 'E', 'O', 'F', ' ']
+  // 種を固定した乱数（線形合同法）。落ちたときに、同じ中身で再現できる
+  let seed = 20261205
+  const next = (below: number): number => {
+    seed = (seed * 1103515245 + 12345) % 2147483648
+    return seed % below
+  }
+  for (let round = 0; round < 200; round++) {
+    const body = Array.from({ length: 1 + next(30) }, () => chars[next(chars.length)] ?? '')
+      .join('')
+      .split('\n')
+      .filter(line => line !== 'EOF')
+      .join('\n')
+    expect({ body, dangers: dangersOf(`cat > a.md <<'EOF'\n${body}\nEOF`, PLACE) }).toEqual({ body, dangers: [] })
+  }
+})
 
 // 実行させないコマンド。why は、理由に入る語
 const DENIED: { name: string; command: string; why: string }[] = [
@@ -96,6 +145,28 @@ const DENIED: { name: string; command: string; why: string }[] = [
   { name: '自分の全プロセスを止める', command: 'kill -9 -1', why: 'signals every process the user owns' },
   { name: '-- の後ろの -1 も同じ', command: 'kill -- -1', why: 'signals every process the user owns' },
   { name: 'プロセスを増やし続ける', command: ':(){ :|:& };:', why: 'it is a fork bomb' },
+  { name: 'ホームの直下のファイルを移す', command: 'mv ~/.zshrc /tmp/x', why: 'move a top-level entry of your home (/Users/p/.zshrc) away' },
+  { name: '鍵を移す', command: 'mv ~/.ssh/id_ed25519 /tmp/', why: 'move credentials (/Users/p/.ssh/id_ed25519) away' },
+  { name: 'ホームの中身を全部移す', command: 'mv ~/* /tmp/x', why: 'move everything matching "*" in your home directory away' },
+  { name: 'ホームの直下のディレクトリの中身を全部移す', command: 'mv ~/Downloads/* ~/tmp/', why: 'everything matching "*" in a top-level entry of your home (/Users/p/Downloads)' },
+  { name: 'ホームの直下を一部の glob で移す', command: 'mv ~/D* /tmp/', why: 'everything matching "D*" in your home directory' },
+  // 目印を囲まないヒアドキュメントで、シェルが書き換える字。字ごとに 1 行
+  { name: 'ヒアドキュメントの中のバッククォート', command: 'cat > a.md <<EOF\nrun `ls`\nEOF', why: "contains a backquote. The shell would run backquotes and $( ) as commands and turn \\\\ into \\. Write <<'EOF' instead." },
+  { name: 'ヒアドキュメントの中の $(', command: 'cat > a.md <<EOF\n$(date)\nEOF', why: "contains $(. The shell would run backquotes and $( ) as commands and turn \\\\ into \\. Write <<'EOF' instead." },
+  { name: 'ヒアドキュメントの中の $((', command: 'cat > a.md <<EOF\n$((1+2))\nEOF', why: "Write <<'EOF' instead." },
+  { name: 'ヒアドキュメントの中の \\\\', command: 'cat > a.ts <<EOF\nconst a = "a\\\\b"\nEOF', why: 'contains a backslash' },
+  { name: 'ヒアドキュメントの中の \\`', command: 'cat > a.md <<EOF\n\\`x\nEOF', why: 'contains a backquote' },
+  { name: 'ヒアドキュメントの中の \\$', command: 'cat > a.md <<EOF\n\\$HOME\nEOF', why: 'contains a backslash' },
+  { name: 'ヒアドキュメントの中の、行末の \\', command: 'cat > a.sh <<EOF\nls \\\n  -la\nEOF', why: 'contains a backslash' },
+  { name: '目印の語をそのまま案内する', command: 'python3 - <<PY\nprint(`x`)\nPY', why: "Write <<'PY' instead." },
+  { name: '字下げを許す形は、- を残して案内する', command: 'cat <<-EOF\n\t$(date)\n\tEOF', why: "the here-document <<-EOF has no quotes around its delimiter, and its body contains $(. The shell would run backquotes and $( ) as commands and turn \\\\ into \\. Write <<-'EOF' instead." },
+  { name: 'シェルに渡すヒアドキュメント', command: 'bash <<EOF\necho $(date)\nEOF', why: "Write <<'EOF' instead." },
+  { name: 'ヒアドキュメントの中の $5', command: 'cat > a.md <<EOF\ncosts $5\nEOF', why: 'contains $5' },
+  { name: 'ヒアドキュメントの中の $$', command: 'cat > a.md <<EOF\npid $$\nEOF', why: 'contains $$' },
+  { name: 'ヒアドキュメントの中の $?', command: 'cat > a.md <<EOF\ncode $?\nEOF', why: 'contains $?' },
+  { name: 'シェルに渡すヒアドキュメントの中の、ヒアドキュメント', command: "bash <<'EOF'\ncat > a.md <<X\n`ls`\nX\nEOF", why: "Write <<'X' instead." },
+  { name: '道筋の途中の glob で移す', command: 'mv ~/*/Documents /tmp/', why: 'move a second-level directory of your home (/Users/p/*/Documents) away' },
+  { name: '1 行に 2 つ書いた、2 つめ', command: "cat <<'A' <<B\n$(x)\nA\n$(y)\nB", why: "Write <<'B' instead." },
 ]
 
 for (const one of DENIED) {
@@ -149,6 +220,15 @@ const ALLOWED: { name: string; command: string }[] = [
   { name: '文字列の中に書いただけ', command: 'echo "rm -rf /" | rg rm' },
   { name: 'ヒアドキュメントに書いただけ', command: "cat > notes.md <<'EOF'\nrm -rf /\nsudo reboot\nEOF" },
   { name: 'プロセスを止めないコマンド', command: 'cat a.txt | rg kill' },
+  { name: '目印を囲まないヒアドキュメントで、$NAME だけを差し込む', command: 'cat > conf <<EOF\nHello $NAME, ${HOME}\nEOF' },
+  { name: '目印を囲まないヒアドキュメントで、シェルが書き換えないバックスラッシュ', command: "cat > a.sh <<EOF\nrg '\\d+'\nEOF" },
+  { name: '一重引用符で囲んだ目印', command: "cat > a.md <<'EOF'\n`ls` $(date) \\$HOME \\\\\nEOF" },
+  { name: '二重引用符で囲んだ目印', command: 'cat > a.md <<"EOF"\n`ls` $(date) \\$HOME \\\\\nEOF' },
+  { name: 'バックスラッシュで囲んだ目印', command: 'cat > a.md <<\\EOF\n`ls` $(date) \\$HOME \\\\\nEOF' },
+  { name: 'here-string', command: 'rg x <<< "$(date)"' },
+  { name: '引用符の中の <<', command: "rg -n '<<EOF' a.ts\necho `x`" },
+  { name: '算術式の桁送り', command: 'echo $((1<<x))\necho `date`' },
+  { name: 'シェルに渡すヒアドキュメントの中で、ファイルに書く中身は読まない', command: "bash <<'EOF'\ncat > note.md <<'X'\nrm -rf /\nX\nEOF" },
 ]
 
 for (const one of ALLOWED) {
@@ -193,6 +273,29 @@ const CHECKED: { name: string; command: string; dangers: Danger[] }[] = [
   { name: 'cd の後の、相対の -S のセッションを閉じる', command: 'cd /tmp/x && tmux -S sock kill-session -t a', dangers: [{ kind: 'tmux', socket: ['-S', '/tmp/x/sock'], target: 'a' }] },
   { name: '作業ディレクトリの外のディレクトリを消す', command: 'rm -rf ~/github.com/o/other', dangers: [{ kind: 'repos', paths: ['/Users/p/github.com/o/other'] }] },
   { name: 'ホームの 3 段めを消す', command: 'rm -rf ~/.claude/tmp/explain', dangers: [{ kind: 'repos', paths: ['/Users/p/.claude/tmp/explain'] }] },
+  {
+    name: 'ホームの 2 段めを移すときは、ディレクトリかを調べる',
+    command: 'mv ~/Downloads/foo.pdf ~/tmp/',
+    dangers: [
+      {
+        kind: 'directories',
+        paths: [{ path: '/Users/p/Downloads/foo.pdf', why: `danger-guard blocked this command: it would move a second-level directory of your home (/Users/p/Downloads/foo.pdf) away. ${ASK}` }],
+      },
+    ],
+  },
+  {
+    name: '移す元を全部調べ、移す先は調べない',
+    command: 'mv -f ~/Downloads/a.pdf ~/.claude/projects ~/tmp/',
+    dangers: [
+      {
+        kind: 'directories',
+        paths: [
+          { path: '/Users/p/Downloads/a.pdf', why: `danger-guard blocked this command: it would move a second-level directory of your home (/Users/p/Downloads/a.pdf) away. ${ASK}` },
+          { path: '/Users/p/.claude/projects', why: `danger-guard blocked this command: it would move a second-level directory of your home (/Users/p/.claude/projects) away. ${ASK}` },
+        ],
+      },
+    ],
+  },
 ]
 
 for (const one of CHECKED) {

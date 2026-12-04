@@ -1,8 +1,9 @@
 // Bash のコマンドから、マシンや利用者のデータを広く壊しうる呼び出しを読み取る。
-// 対象は、作業中のリポジトリの外まで壊すもの。リポジトリの中の操作（git reset、jj abandon など）は見ない
+// 対象は、作業中のリポジトリの外まで壊すもの。リポジトリの中の操作（git reset、jj abandon など）は見ない。
+// 例外は、目印を囲まないヒアドキュメント。壊す範囲は狭いが、書いたファイルの中身が気づかないうちに欠ける
 
-import { broadTargetReason, isInsideProject, preciousTargetReason, resolve, type Place } from './paths'
-import { invocationsOf, withoutHeredocs, type Invocation } from './shell'
+import { broadTargetReason, isInsideProject, isTopOfHome, preciousTargetReason, resolve, type Place } from './paths'
+import { heredocsOf, invocationsOf, rewrittenIn, withoutHeredocs, type Invocation } from './shell'
 import { seenSocketOf, socketArgsOf, tmuxPrefixOf, tmuxSocketOf, type TmuxSocket } from './tmux'
 
 export type Danger =
@@ -15,6 +16,9 @@ export type Danger =
   | { kind: 'tmux'; socket: string[]; target: string }
   // 作業ディレクトリの外のディレクトリを再帰的に消す。別のリポジトリなら止める
   | { kind: 'repos'; paths: string[] }
+  // 広い場所を指す道筋を移す。文字だけでは、ディレクトリか 1 つのファイルかが分からない。
+  // ディレクトリである道筋があれば、その why で止める
+  | { kind: 'directories'; paths: { path: string; why: string }[] }
 
 const deny = (why: string): Danger[] => [{ kind: 'deny', why }]
 
@@ -154,8 +158,29 @@ const dangersOfOne = (invocation: Invocation, place: Place, project: string, has
     }
     case 'mv': {
       // 最後の語は、移す先
-      const reason = firstBroad(operandsOf(args).slice(0, -1), place, project)
-      return reason === null ? [] : deny(`danger-guard blocked this command: it would move ${reason} away. ${ASK}`)
+      const sources = operandsOf(args).slice(0, -1)
+      // ホームの直下は、ディレクトリでもファイル（~/.zshrc）でも、調べずに止める
+      const topOfHome = firstOf(sources, word => {
+        const path = resolve(word, place)
+        return path !== null && isTopOfHome(path, place.home) ? broadTargetReason(word, place, project) : null
+      })
+      // 鍵や認証の情報は、1 つのファイルでも調べずに止める
+      const precious = topOfHome ?? firstOf(sources, word => preciousTargetReason(word, place, project))
+      if (precious !== null) return deny(`danger-guard blocked this command: it would move ${precious} away. ${ASK}`)
+      // glob は、広い場所の中身をまとめて指す。道筋のどこにあっても（~/*/Documents）、調べずに止める
+      const globbed = firstBroad(
+        sources.filter(word => /[*?[]/.test(word)),
+        place,
+        project,
+      )
+      if (globbed !== null) return deny(`danger-guard blocked this command: it would move ${globbed} away. ${ASK}`)
+      // WHY 調べてから決める: ~/Downloads/foo.pdf も ~/Downloads/old も、文字の上では同じホームの 2 段め。1 つのファイルを移すのは止めない
+      const paths = sources.filter(word => !/[*?[]/.test(word)).flatMap(word => {
+        const reason = broadTargetReason(word, place, project)
+        const path = resolve(word, place)
+        return reason === null || path === null ? [] : [{ path, why: `danger-guard blocked this command: it would move ${reason} away. ${ASK}` }]
+      })
+      return paths.length === 0 ? [] : [{ kind: 'directories', paths }]
     }
     case 'rsync': {
       if (!args.some(word => word.startsWith('--del'))) return []
@@ -258,6 +283,17 @@ const FORK_BOMB = /(\w+|:)\s*\(\s*\)\s*\{\s*\1\s*\|\s*\1\s*&\s*\}\s*;\s*\1/
 export const dangersOf = (command: string, place: Place): Danger[] => {
   // WHY ヒアドキュメントの中身を除く: ファイルに書く文章やスクリプトで、実行するコマンドではない。
   // コメントに書いた危険なコマンドの形で、編集そのものが止まった（2026-10-11）
+  // WHY 目印を囲まないヒアドキュメントを止める: 中身のバッククォートと $( がコマンドとして実行され、バックスラッシュが 1 段減る。
+  // マークダウンのインラインコードが欠け、テストの入力のエスケープが崩れた。文書（bash-tips.md）に書いても守られなかった
+  for (const heredoc of heredocsOf(command)) {
+    const rewritten = heredoc.isQuoted ? null : rewrittenIn(heredoc.body)
+    if (rewritten !== null) {
+      const quoted = `<<${heredoc.isIndented ? '-' : ''}'${heredoc.tag}'`
+      return deny(
+        `danger-guard blocked this command: the here-document <<${heredoc.isIndented ? '-' : ''}${heredoc.tag} has no quotes around its delimiter, and its body contains ${rewritten}. The shell would run backquotes and $( ) as commands and turn \\\\ into \\. Write ${quoted} instead. To insert a value, build it outside the here-document, or keep only $NAME in the body.`,
+      )
+    }
+  }
   const script = withoutHeredocs(command)
   if (FORK_BOMB.test(script)) return deny(`danger-guard blocked this command: it is a fork bomb. ${ASK}`)
   const project = place.cwd ?? '\0'

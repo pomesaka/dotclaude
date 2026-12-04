@@ -13,6 +13,8 @@ type Given = {
   attached?: number | null
   // リポジトリの履歴がある道筋（.git か .jj）
   histories?: string[]
+  // ディレクトリである道筋
+  directories?: string[]
 }
 
 const world = (on: On, given: Given = {}) => {
@@ -31,8 +33,10 @@ const world = (on: On, given: Given = {}) => {
         return output(matched.map(one => `${one.pid}\n`).join(''), given.exitCode ?? (matched.length > 0 ? 0 : 1))
       case 'tmux':
         return given.attached === null || given.attached === undefined ? output('', 1) : output(`${given.attached}\n`, 0)
-      case 'test':
-        return output('', (given.histories ?? []).includes(e.argv[2] ?? '') ? 0 : 1)
+      case 'test': {
+        const found = e.argv[1] === '-d' ? (given.directories ?? []) : (given.histories ?? [])
+        return output('', given.exitCode ?? (found.includes(e.argv[2] ?? '') ? 0 : 1))
+      }
       default:
         return output(matched.map(one => `${one.pid} ${one.commandLine}\n`).join(''), 0)
     }
@@ -110,6 +114,15 @@ const DENIED: { name: string; command: string; given: Given; why: string }[] = [
     given: { histories: ['/Users/p/github.com/o/other/.jj'] },
     why: '/Users/p/github.com/o/other is another repository',
   },
+  { name: 'ホームの 2 段めのディレクトリを移す', command: 'mv ~/Downloads/foo ~/tmp/', given: { directories: ['/Users/p/Downloads/foo'] }, why: '/Users/p/Downloads/foo' },
+  {
+    name: '移す元の 2 つめがディレクトリ',
+    command: 'mv ~/Downloads/a.pdf ~/Downloads/b ~/tmp/',
+    given: { directories: ['/Users/p/Downloads/b'] },
+    why: 'move a second-level directory of your home (/Users/p/Downloads/b) away',
+  },
+  { name: 'ディレクトリかを調べ損ねた', command: 'mv ~/Downloads/foo.pdf ~/tmp/', given: { isBroken: true }, why: '/Users/p/Downloads/foo.pdf' },
+  { name: 'ディレクトリかを調べる test が、0 と 1 以外で終わった', command: 'mv ~/Downloads/foo.pdf ~/tmp/', given: { exitCode: 2 }, why: '/Users/p/Downloads/foo.pdf' },
 ]
 
 for (const one of DENIED) {
@@ -127,6 +140,14 @@ test('tmux の接続は、閉じる相手と同じソケットのサーバーに
 
   await $.tool.call({ tool: 'Bash', command: 'tmux -L mine kill-session -t a' })
   expect(seen.ran).toEqual([['tmux', '-L', 'mine', 'display-message', '-p', '-t', 'a', '#{session_attached}']])
+})
+
+test('広い場所にある 1 つのファイルの mv は、移す元だけをディレクトリか調べて通す', async ($, on) => {
+  const seen = world(on)
+
+  const called = await $.tool.call({ tool: 'Bash', command: 'mv ~/Downloads/foo.pdf ~/tmp/' })
+  expect(called.result).toBe('ran')
+  expect(seen.ran).toEqual([['test', '-d', '/Users/p/Downloads/foo.pdf']])
 })
 
 test('広い場所の再帰的な削除は、何も実行せずに止める', async ($, on) => {
