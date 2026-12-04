@@ -16,6 +16,7 @@ Mods（`plugins/mods`）は早期アクセスで、型定義の冒頭に「予�
 - **Claude Codeが機能を出さないときは、周りの設定を変える前に、「出さない」と決めている条件を読む**: 推測で利用者の環境を変えると、外れたときに変更だけが残る。公式の文書に無ければ、型定義、エラーや代わりの表示の文言、配布されたバイナリの文字列を見る。バイナリは`rg -a -o ".{0,300}<画面に出た文言や機能名>.{0,300}" <バイナリ>`で前後のコードが読める
 - **dotclaudeのModは、フォルダのマーケットプレイスから入れている**: リポジトリ直下の`.claude-plugin/marketplace.json`が一覧で、`settings.json`の`extraKnownMarketplaces`と`enabledPlugins`に登録がある。マーケットプレイスがフォルダで`source`が相対パスなら、コピーではなくフォルダから直接読まれる（`claude plugin list`の`Read from:`で確認）。編集は`/reload-plugins`で反映する。Modを足す手順は`mods/README.md`
 - `settings.json`の`env.CLAUDE_CODE_PLUGIN_DIRS`に絶対パスを書いても読み込める。複数は`:`で区切る（バイナリが`path.delimiter`で分けている）。親のフォルダを書いて中身をまとめて読ませることはできない。こちらは保存のたびに自動で読み込み直される。変更は再起動するまで効かない。マーケットプレイスから入れたModと同時に指定すると二重になる
+- **長く動いているセッションは、起動したときの版のエンジンで読み込み直す**: 型定義と`claude plugin validate`、`claude plugin test`は最新の版（`claude`が指す版）で通っても、古い版で動いているセッションのエンジンが知らないイベントを`on`に書くと、`/reload-plugins`で`"<event>" is not an event ... the version loaded before is unloaded`となり、モジュールごと読み込めない。前の版も外れるので、Modのツールは`MCP server <mod> disconnected`で消え、戻らない。`mods/budget`が`session.state`を足したとき、2.1.327で動くセッションで起きた（2.1.333以降は読み込める。2026-12-05に会話の記録の行と各版の`validate`で確認）。そのセッションを`claude --resume`で開き直すと、最新の版で動き、読み込める
 - `plugin-authoring`スキルを読み込むと、`~/.claude/dev-mods/<セッションID>/`が監視され、そこに書いたModは番の終わりに読み込み直される。利用者が一度だけ許可を聞かれる
 - 読み込まれたModのディレクトリには、エンジンが`tsconfig.json`と`.claude-plugin/types/`を書き出す。`types/`は中の`.gitignore`で追跡対象外になる。`tsconfig.json`はコミットしてよい
 - 一度も読み込んでいないModを型検査するときは、別の場所に`tsconfig.json`を置き、読み込み済みのModの`.claude-plugin/types`を`typeRoots`に指す
