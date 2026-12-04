@@ -3,7 +3,6 @@ name: setup-docs
 description: プロジェクトのドキュメント体制を整備する。
 when_to_use: 「ドキュメント体制を整えて」「docs の構成を作りたい」「CLAUDE.md にドキュメントのルールを追加して」と言われたとき。
 allowed-tools: Read, Glob, Bash(jj git remote list), Bash(ls *), Bash(fd *), Bash(rg *), Write, Edit, AskUserQuestion
-model: sonnet
 ---
 
 # setup-docs: ドキュメント体制の整備

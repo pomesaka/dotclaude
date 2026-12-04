@@ -5,7 +5,6 @@ when_to_use: 「脆弱性を修正して」「audit を通して」「セキュ�
 user-invocable: true
 argument-hint: "[project-dir]"
 allowed-tools: Bash(jj *), Bash(gh *), Bash(task *), Bash(bun *), Read, Glob, Edit, Write, Grep
-model: sonnet
 ---
 
 # Bun Audit Fix & PR作成スキル

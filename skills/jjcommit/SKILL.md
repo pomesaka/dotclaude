@@ -3,7 +3,6 @@ name: jjcommit
 description: jj commit で現在の変更をコミットする。
 when_to_use: 利用者が /jjcommit と打ったとき、または「コミットして」「jjcommitして」と文の中で頼んだとき。頼まれていないのに、作業の区切りで自分から呼ばない（コミットの区切りは利用者が決める）。
 allowed-tools: Bash(jj *), Read
-model: sonnet
 ---
 
 # Jujutsu Commit

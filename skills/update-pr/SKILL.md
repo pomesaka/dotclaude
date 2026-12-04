@@ -4,7 +4,6 @@ description: 既存 PR にコードを push してタイトル・ボディを更
 when_to_use: 「PR を更新して」「PRの説明を直して」「変更を push して PR を更新して」と言われたとき。新規 PR 作成は create-pr を使う。
 argument-hint: "[PR番号]"
 allowed-tools: Bash(jj *), Bash(gh *), Bash(mise *), Bash(${CLAUDE_SKILL_DIR}/../create-pr/pr-push.sh *), Bash(${CLAUDE_SKILL_DIR}/../create-pr/pr-summary.sh *), Read, Glob, Write
-model: sonnet
 ---
 
 # Update Pull Request

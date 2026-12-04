@@ -5,7 +5,6 @@ when_to_use: 「PRを作って」「プルリクを出して」「push して PR
 disable-model-invocation: false
 argument-hint: "[base-branch]"
 allowed-tools: Bash(jj *), Bash(gh *), Bash(task *), Bash(bun *), Bash(${CLAUDE_SKILL_DIR}/pr-push.sh *), Bash(${CLAUDE_SKILL_DIR}/pr-summary.sh *), Read, Glob, Write
-model: haiku
 ---
 
 # Create Pull Request
