@@ -90,7 +90,51 @@ export type BlockType = (typeof BLOCK_TYPES)[number];
 export type Block = TableBlock | CardsBlock | ChecklistBlock | QaBlock | TimelineBlock | VersusBlock | BarsBlock | FlowBlock;
 
 export type Section = { id: string; head: string; key: boolean; blocks: Block[]; src?: string };
-export type Doc = { title: string; lead: string; meta: [string, string][]; src?: string; sections: Section[] };
+/** 資料の型。SKILL.md の型の表の写し */
+export const KINDS = ["pyramid", "explanation", "script", "ledger", "list"] as const;
+export type Kind = (typeof KINDS)[number];
+
+/** 冒頭の欄の、画面に出す名前。meta にこの名前で書かせず、型ごとの欄に書かせる */
+export const FRONT_KEYS = ["audience", "scope", "asOf"] as const;
+export type FrontKey = (typeof FRONT_KEYS)[number];
+export const FRONT_LABEL: Record<FrontKey, string> = { audience: "読み手", scope: "範囲", asOf: "時点" };
+
+/** 読み手と範囲。転送されて、書き手が想定していない人も読むので、読み手が自分でも「自分」と書く */
+export type Front = { audience: string; scope: string };
+
+/** 型ごとに、冒頭に必ず書く欄。台本（読み手は話し手本人）と台帳（読み手は自分とエージェント）は読み手と範囲を持たない。
+ *  台帳と一覧は時点が要る。書かないと、古い期限や状態が今のものとして読まれる。ほかの型も時点は書いてよい */
+export type DocKind =
+  | ({ kind: "pyramid"; asOf?: string } & Front)
+  | ({ kind: "explanation"; asOf?: string } & Front)
+  | { kind: "script"; asOf?: string }
+  | { kind: "ledger"; asOf: string }
+  | ({ kind: "list" } & Front & { asOf: string });
+
+export type Doc = DocKind & { title: string; lead: string; meta: [string, string][]; src?: string; sections: Section[] };
+
+/** 冒頭の欄を、画面に出す順（読み手、範囲、時点）に並べる */
+export function frontOf(d: DocKind): [FrontKey, string][] {
+  const asOf = (v: string | undefined): [FrontKey, string][] => (v === undefined ? [] : [["asOf", v]]);
+  switch (d.kind) {
+    case "pyramid":
+    case "explanation":
+      return [["audience", d.audience], ["scope", d.scope], ...asOf(d.asOf)];
+    case "script":
+      return asOf(d.asOf);
+    case "ledger":
+      return [["asOf", d.asOf]];
+    case "list":
+      return [
+        ["audience", d.audience],
+        ["scope", d.scope],
+        ["asOf", d.asOf],
+      ];
+    default:
+      d satisfies never;
+      return [];
+  }
+}
 
 // ---- 文の中の装飾 ----
 
@@ -476,12 +520,61 @@ function block(c: Ctx, v: unknown, at: string): Block | undefined {
 
 const ID = /^[a-z0-9][a-z0-9-]*$/;
 
+/** 型ごとに、書くと止める冒頭の欄。kindOf と、meta に冒頭の欄を書いたときの案内が読む */
+const NEVER: Record<Kind, readonly FrontKey[]> = {
+  pyramid: [],
+  explanation: [],
+  script: ["audience", "scope"],
+  ledger: ["audience", "scope"],
+  list: [],
+};
+
+/** 型と、その型に要る冒頭の欄を読む。要る欄が無ければ、型の名前を添えて返す。型に無い欄を書いても止める */
+function kindOf(c: Ctx, o: Record<string, unknown>): DocKind {
+  const kind = KINDS.find((k) => k === o.kind);
+  if (!kind) {
+    c.fail("kind", `${o.kind === undefined ? "必須の欄が無い" : `${JSON.stringify(o.kind)} は使えない`}。資料の型を ${KINDS.join("、")} のどれかで書く（SKILL.md の型の表）`);
+    return { kind: "script" };
+  }
+  const need = (k: FrontKey) => {
+    if (o[k] !== undefined) return text(c, o[k], k, LIMIT.cell);
+    c.fail(k, `${kind} の資料には${FRONT_LABEL[k]}が要る（SKILL.md の「読み手と範囲」）`);
+    return "";
+  };
+  for (const k of NEVER[kind]) if (o[k] !== undefined) c.fail(k, `${kind} の資料には書かない`);
+  const asOf = optText(c, o.asOf, "asOf", LIMIT.cell);
+  const opt = asOf === undefined ? {} : { asOf };
+  switch (kind) {
+    case "pyramid":
+    case "explanation":
+      return { kind, audience: need("audience"), scope: need("scope"), ...opt };
+    case "script":
+      return { kind, ...opt };
+    case "ledger":
+      return { kind, asOf: asOf ?? need("asOf") };
+    case "list":
+      return { kind, audience: need("audience"), scope: need("scope"), asOf: asOf ?? need("asOf") };
+    default:
+      kind satisfies never;
+      return { kind: "script" };
+  }
+}
+
 export function parseDoc(input: unknown): { ok: true; doc: Doc } | { ok: false; errors: string[] } {
   const c = new Ctx();
-  const o = record(c, input, "資料", ["title", "lead", "meta", "src", "sections"]);
+  const o = record(c, input, "資料", ["kind", "audience", "scope", "asOf", "title", "lead", "meta", "src", "sections"]);
+  const kind = kindOf(c, o);
   const meta = Object.entries(record(c, o.meta ?? {}, "meta", Object.keys(isRecord(o.meta) ? o.meta : {}))).map(
     ([k, v]): [string, string] => [text(c, k, `meta「${k}」`, LIMIT.label), text(c, v, `meta「${k}」`, LIMIT.cell)],
   );
+  // 冒頭の欄を meta にも書くと、同じ札が2つ出て、片方だけ直される
+  // 型がその欄を持たなければ、移す先を案内せず消すよう返す。案内どおりに移すと、今度は型の検査で止まるため
+  for (const [k] of meta) {
+    const front = FRONT_KEYS.find((f) => FRONT_LABEL[f] === k);
+    if (!front) continue;
+    if (NEVER[kind.kind].includes(front)) c.fail(`meta「${k}」`, `${kind.kind} の資料には書かない。meta から消す`);
+    else c.fail(`meta「${k}」`, `meta でなく ${front} に書く`);
+  }
   const ids = new Set<string>();
   const autoIds = new Set<string>();
   const sections = list(c, o.sections, "sections", 1, (x, at, i): Section => {
@@ -505,7 +598,7 @@ export function parseDoc(input: unknown): { ok: true; doc: Doc } | { ok: false; 
     if (src !== undefined) section.src = src;
     return section;
   });
-  const doc: Doc = { title: text(c, o.title, "title", LIMIT.title, { noRef: true }), lead: text(c, o.lead, "lead", LIMIT.lead), meta, sections };
+  const doc: Doc = { ...kind, title: text(c, o.title, "title", LIMIT.title, { noRef: true }), lead: text(c, o.lead, "lead", LIMIT.lead), meta, sections };
   const src = optText(c, o.src, "src", LIMIT.src);
   if (src !== undefined) doc.src = src;
   const heads = headsOf(sections);

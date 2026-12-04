@@ -33,6 +33,8 @@ import {
   headsOf,
   shown,
   CHANGES,
+  FRONT_LABEL,
+  frontOf,
 } from "./doc";
 
 // ---- 文字 ----
@@ -458,7 +460,9 @@ a{color:var(--accent)}code{font-size:.85em}.src code{font-size:1em}
 
 export function renderHtml(doc: Doc): string {
   const t = texter(headsOf(doc.sections));
-  const meta = doc.meta.length > 0 ? `<ul class="meta">${doc.meta.map(([k, v]) => `<li><b>${t.html(k)}</b>${t.html(v)}</li>`).join("")}</ul>` : "";
+  // 冒頭の欄（読み手、範囲、時点）を先に、meta の自由な欄を後に並べる
+  const chips = [...frontOf(doc).map(([k, v]): [string, string] => [FRONT_LABEL[k], v]), ...doc.meta];
+  const meta = chips.length > 0 ? `<ul class="meta">${chips.map(([k, v]) => `<li><b>${t.html(k)}</b>${t.html(v)}</li>`).join("")}</ul>` : "";
   const secs = doc.sections.map((s, i) => {
     const body = s.blocks.map((b) => block(t, b)).join("");
     const src = s.src === undefined ? "" : `<p class="src">${t.html(s.src)}</p>`;

@@ -8,6 +8,7 @@ const fixture = (name: string): unknown => JSON.parse(readFileSync(join(import.m
 
 /** 部品を1つだけ持つ最小の資料 */
 const withBlock = (block: unknown, extra: Record<string, unknown> = {}) => ({
+  kind: "script",
   title: "題",
   lead: "結論",
   sections: [{ head: "見出し", blocks: [block], ...extra }],
@@ -50,8 +51,8 @@ describe("欄ごとの上限", () => {
   type Make = (s: string) => unknown;
   const cases: [string, number, Make][] = [
     ["lead", LIMIT.lead, (s) => ({ ...withBlock({ type: "qa", items: [{ q: "q", a: "a" }] }), lead: s })],
-    ["meta の値", LIMIT.cell, (s) => ({ ...withBlock({ type: "qa", items: [{ q: "q", a: "a" }] }), meta: { 読み手: s } })],
-    ["head", LIMIT.head, (s) => ({ title: "題", lead: "結", sections: [{ head: s, blocks: [{ type: "qa", items: [{ q: "q", a: "a" }] }] }] })],
+    ["meta の値", LIMIT.cell, (s) => ({ ...withBlock({ type: "qa", items: [{ q: "q", a: "a" }] }), meta: { 前提: s } })],
+    ["head", LIMIT.head, (s) => ({ kind: "script", title: "題", lead: "結", sections: [{ head: s, blocks: [{ type: "qa", items: [{ q: "q", a: "a" }] }] }] })],
     ["table の欄", LIMIT.cell, (s) => withBlock({ type: "table", cols: ["a"], rows: [[s]] })],
     ["cards の題", LIMIT.head, (s) => withBlock({ type: "cards", items: [{ title: s, fields: { 欄: "値" } }] })],
     ["cards の欄", LIMIT.cell, (s) => withBlock({ type: "cards", items: [{ title: "題", fields: { 欄: s } }] })],
@@ -82,6 +83,11 @@ describe("欄ごとの上限", () => {
     ["flow の枝の名前", LIMIT.flowLabel, (s) => withBlock(flowOf({ side: { at: 0, label: s, edge: "e" } }))],
     ["flow の枝の添え書き", LIMIT.flowSub, (s) => withBlock(flowOf({ side: { at: 0, label: "l", sub: s, edge: "e" } }))],
     ["flow の枝の矢印の字", LIMIT.sideEdge, (s) => withBlock(flowOf({ side: { at: 0, label: "l", edge: s } }))],
+    ...(["audience", "scope", "asOf"] as const).map((k): [string, number, Make] => [
+      `冒頭の欄 ${k}`,
+      LIMIT.cell,
+      (s) => ({ ...withBlock({ type: "qa", items: [{ q: "q", a: "a" }] }), kind: "list", audience: "a", scope: "s", asOf: "t", [k]: s }),
+    ]),
     ["bars の単位", LIMIT.unit, (s) => withBlock({ type: "bars", title: "t", unit: s, items: [{ label: "a", value: 1 }] })],
   ];
   test.each(cases)("%s: 上限ちょうどは通り、半角1字足すと止まる", (_name, limit, make) => {
@@ -95,6 +101,7 @@ describe("欄ごとの上限", () => {
 describe("誤りの集め方と文", () => {
   test("別の節の誤りを全部集め、知らない部品の後ろの部品も見る", () => {
     const errors = errorsOf({
+      kind: "script",
       title: "題",
       lead: "結",
       sections: [
@@ -107,6 +114,7 @@ describe("誤りの集め方と文", () => {
 
   test("位置は節の見出しと部品の種類を添えて書き、字数以外の誤りに直し方を付けない", () => {
     const errors = errorsOf({
+      kind: "script",
       title: "題",
       lead: "結",
       sections: [
@@ -130,19 +138,22 @@ describe("文書と節の形", () => {
     ["null", null, false],
     ["配列", [], false],
     ["文字列", "x", false],
-    ["title が無い", { lead: "結", sections: [sec({})] }, false],
-    ["lead が無い", { title: "題", sections: [sec({})] }, false],
-    ["sections が無い", { title: "題", lead: "結" }, false],
-    ["sections が空", { title: "題", lead: "結", sections: [] }, false],
-    ["head が無い", { title: "題", lead: "結", sections: [{ blocks: [qa] }] }, false],
-    ["blocks が空", { title: "題", lead: "結", sections: [sec({ blocks: [] })] }, false],
-    ["id が a-1", { title: "題", lead: "結", sections: [sec({ id: "a-1" })] }, true],
-    ["id が大文字", { title: "題", lead: "結", sections: [sec({ id: "A" })] }, false],
-    ["id に下線", { title: "題", lead: "結", sections: [sec({ id: "a_1" })] }, false],
-    ["id の重複", { title: "題", lead: "結", sections: [sec({ id: "a" }), sec({ id: "a" })] }, false],
-    ["id が無い", { title: "題", lead: "結", sections: [sec({}), sec({})] }, true],
-    ["自動の id と書いた id の重複", { title: "題", lead: "結", sections: [sec({ id: "s2" }), sec({})] }, false],
-    ["知らない欄", { title: "題", lead: "結", sections: [sec({ body: "段落" })] }, false],
+    ["title が無い", { kind: "script", lead: "結", sections: [sec({})] }, false],
+    ["lead が無い", { kind: "script", title: "題", sections: [sec({})] }, false],
+    ["kind が無い", { title: "題", lead: "結", sections: [sec({})] }, false],
+    ["kind が知らない語", { kind: "memo", title: "題", lead: "結", sections: [sec({})] }, false],
+    ["kind が数", { kind: 1, title: "題", lead: "結", sections: [sec({})] }, false],
+    ["sections が無い", { kind: "script", title: "題", lead: "結" }, false],
+    ["sections が空", { kind: "script", title: "題", lead: "結", sections: [] }, false],
+    ["head が無い", { kind: "script", title: "題", lead: "結", sections: [{ blocks: [qa] }] }, false],
+    ["blocks が空", { kind: "script", title: "題", lead: "結", sections: [sec({ blocks: [] })] }, false],
+    ["id が a-1", { kind: "script", title: "題", lead: "結", sections: [sec({ id: "a-1" })] }, true],
+    ["id が大文字", { kind: "script", title: "題", lead: "結", sections: [sec({ id: "A" })] }, false],
+    ["id に下線", { kind: "script", title: "題", lead: "結", sections: [sec({ id: "a_1" })] }, false],
+    ["id の重複", { kind: "script", title: "題", lead: "結", sections: [sec({ id: "a" }), sec({ id: "a" })] }, false],
+    ["id が無い", { kind: "script", title: "題", lead: "結", sections: [sec({}), sec({})] }, true],
+    ["自動の id と書いた id の重複", { kind: "script", title: "題", lead: "結", sections: [sec({ id: "s2" }), sec({})] }, false],
+    ["知らない欄", { kind: "script", title: "題", lead: "結", sections: [sec({ body: "段落" })] }, false],
   ])("%s", (_name, input, ok) => {
     expect(parseDoc(input).ok).toBe(ok);
   });
@@ -456,7 +467,7 @@ describe("描画の中身", () => {
   test.each([
     ["節の id", 'id="premise"'],
     ["key の節の印", 'id="opinion" class="key" data-key'],
-    ["meta のラベル", "<b>読み手</b>自分。会議の前に読む"],
+    ["冒頭の欄の札", "<b>読み手</b>自分。会議の前に読む"],
     ["文書の出典", '<a href="../minutes/20261124.md">前回の議事録</a>'],
     ["表の印", 'data-mark="必ず"'],
     ["横並びのカード", 'class="cards row" data-row'],
@@ -497,6 +508,87 @@ describe("描画の中身", () => {
   test("bars の棒は最大の値を全幅にして値に比例する", () => {
     const out = renderHtml(docOf(withBlock({ type: "bars", title: "t", unit: "件", items: [{ label: "a", value: 10 }, { label: "b", value: 5 }, { label: "c", value: 0 }] })));
     expect([...out.matchAll(/data-ratio="([\d.]+)"/g)].map((m) => Number(m[1]))).toEqual([1, 0.5]);
+  });
+});
+
+describe("資料の型ごとの冒頭の欄", () => {
+  const qa = { type: "qa", items: [{ q: "q", a: "a" }] };
+  const docOfKind = (head: Record<string, unknown>) => ({ title: "題", lead: "結", sections: [{ head: "見", blocks: [qa] }], ...head });
+  const front = { audience: "部長", scope: "移行" };
+  test.each([
+    ["pyramid の最小", { kind: "pyramid", ...front }, true],
+    ["pyramid に asOf", { kind: "pyramid", ...front, asOf: "12/1" }, true],
+    ["explanation の最小", { kind: "explanation", ...front }, true],
+    ["script の最小", { kind: "script" }, true],
+    ["script に asOf", { kind: "script", asOf: "12/1" }, true],
+    ["ledger の最小", { kind: "ledger", asOf: "12/1" }, true],
+    ["list の最小", { kind: "list", ...front, asOf: "12/1" }, true],
+    ["pyramid に audience が無い", { kind: "pyramid", scope: "移行" }, false],
+    ["pyramid に scope が無い", { kind: "pyramid", audience: "部長" }, false],
+    ["explanation に audience が無い", { kind: "explanation", scope: "移行" }, false],
+    ["list に audience が無い", { kind: "list", scope: "移行", asOf: "12/1" }, false],
+    ["list に scope が無い", { kind: "list", audience: "部長", asOf: "12/1" }, false],
+    ["list に asOf が無い", { kind: "list", ...front }, false],
+    ["ledger に asOf が無い", { kind: "ledger" }, false],
+    ["script に audience", { kind: "script", audience: "部長" }, false],
+    ["script に scope", { kind: "script", scope: "移行" }, false],
+    ["ledger に audience", { kind: "ledger", asOf: "12/1", audience: "部長" }, false],
+    ["ledger に scope", { kind: "ledger", asOf: "12/1", scope: "移行" }, false],
+    ["audience が空", { kind: "pyramid", ...front, audience: "" }, false],
+    ["asOf が空", { kind: "ledger", asOf: "" }, false],
+    ["scope が数", { kind: "pyramid", ...front, scope: 1 }, false],
+  ])("%s", (_name, head, ok) => {
+    expect(parseDoc(docOfKind(head)).ok).toBe(ok);
+  });
+
+  test.each([
+    ["pyramid に audience と scope が無い", { kind: "pyramid" }, ["audience", "scope"], "pyramid"],
+    ["ledger に asOf が無い", { kind: "ledger" }, ["asOf"], "ledger"],
+    ["script に audience と scope", { kind: "script", ...front }, ["audience", "scope"], "script"],
+  ])("誤りは欄の名前で始まり、型の名前を含む: %s", (_name, head, keys, kind) => {
+    const errors = errorsOf(docOfKind(head));
+    expect(errors.map((e) => e.split(":")[0])).toEqual(keys);
+    expect(errors.every((e) => e.includes(kind))).toBe(true);
+  });
+
+  test.each([
+    ["読み手", "audience"],
+    ["範囲", "scope"],
+    ["時点", "asOf"],
+  ])("meta の「%s」は止め、%s に書くよう返す", (key, field) => {
+    const errors = errorsOf(docOfKind({ kind: "list", ...front, asOf: "12/1", meta: { [key]: "v" } }));
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain(field);
+  });
+
+  // 案内どおりに直した入力が通るか、往復で見る
+  test.each([
+    ["script の読み手", { kind: "script", meta: { 読み手: "自分" } }, { kind: "script" }],
+    ["ledger の範囲", { kind: "ledger", asOf: "12/1", meta: { 範囲: "全部" } }, { kind: "ledger", asOf: "12/1" }],
+    ["script の時点", { kind: "script", meta: { 時点: "12/1" } }, { kind: "script", asOf: "12/1" }],
+    ["pyramid の読み手", { kind: "pyramid", scope: "移行", meta: { 読み手: "部長" } }, { kind: "pyramid", scope: "移行", audience: "部長" }],
+  ])("meta の冒頭の欄（%s）は、案内どおりに直すと通る", (_name, wrong, fixed) => {
+    const error = errorsOf(docOfKind(wrong)).find((e) => e.startsWith("meta"));
+    expect(error).toBeDefined();
+    const moved = Object.keys(fixed).find((k) => !(k in wrong));
+    if (moved === undefined) expect(error).toContain("meta から消す");
+    else expect(error).toContain(`${moved} に書く`);
+    expect(errorsOf(docOfKind(fixed))).toEqual([]);
+  });
+
+  test("meta の語が冒頭の欄の名前を一部に含むだけなら通す", () => {
+    expect(errorsOf(docOfKind({ kind: "script", meta: { 範囲外: "料金" } }))).toEqual([]);
+  });
+
+  const labels = (head: Record<string, unknown>) => [...renderHtml(docOf(docOfKind(head))).matchAll(/<li><b>([^<]+)<\/b>/g)].map((m) => m[1]);
+  test.each([
+    ["list と meta", { kind: "list", ...front, asOf: "12/1", meta: { 前提: "p" } }, ["読み手", "範囲", "時点", "前提"]],
+    ["asOf を書いていない pyramid", { kind: "pyramid", ...front }, ["読み手", "範囲"]],
+    ["asOf を書いた explanation", { kind: "explanation", ...front, asOf: "12/1" }, ["読み手", "範囲", "時点"]],
+    ["ledger と meta", { kind: "ledger", asOf: "12/1", meta: { 最後に直した日: "12/1" } }, ["時点", "最後に直した日"]],
+    ["script", { kind: "script" }, []],
+  ])("ヘッダーの札の順: %s", (_name, head, expected) => {
+    expect(labels(head)).toEqual(expected);
   });
 });
 
@@ -571,6 +663,7 @@ describe("flow の描画", () => {
 describe("節の参照", () => {
   /** id a の節（見出し「前提」）と、参照を書く節の2つ */
   const docWith = (block: unknown, extra: Record<string, unknown> = {}) => ({
+    kind: "script",
     title: "題",
     lead: "結論",
     sections: [
@@ -584,7 +677,7 @@ describe("節の参照", () => {
 
   test.each([
     ["lead", { ...docWith(qa), lead: R }],
-    ["meta の値", { ...docWith(qa), meta: { 読み手: R } }],
+    ["meta の値", { ...docWith(qa), meta: { 前提: R } }],
     ["文書の src", { ...docWith(qa), src: R }],
     ["節の src", docWith(qa, { src: R })],
     ["table の欄", docWith({ type: "table", cols: ["c"], rows: [[R]] })],
@@ -635,7 +728,7 @@ describe("節の参照", () => {
 
   // 自動の id は節の位置で決まり、前に節を足すと別の節を指すので、参照させない
   test("id を省いた節の自動の id への参照は止まる", () => {
-    const errors = errorsOf({ title: "題", lead: "結", sections: [{ id: "a", head: "一", blocks: [qa], src: "[[#s2]]" }, { head: "二", blocks: [qa] }] });
+    const errors = errorsOf({ kind: "script", title: "題", lead: "結", sections: [{ id: "a", head: "一", blocks: [qa], src: "[[#s2]]" }, { head: "二", blocks: [qa] }] });
     expect(errors).toHaveLength(1);
     expect(errors[0]).toContain("id を書く");
   });
@@ -650,14 +743,14 @@ describe("節の参照", () => {
   });
 
   test.each([
-    ["節の見出し", { title: "題", lead: "結", sections: [{ id: "a", head: "一", blocks: [qa] }, { head: `${R}を見る`, blocks: [qa] }] }],
+    ["節の見出し", { kind: "script", title: "題", lead: "結", sections: [{ id: "a", head: "一", blocks: [qa] }, { head: `${R}を見る`, blocks: [qa] }] }],
     ["文書の題", { ...docWith(qa), title: R }],
   ])("%s には参照を書けない", (_name, input) => {
     expect(errorsOf(input)).toHaveLength(1);
   });
 
   test("参照のある文が字数で止まると、見出しの字で数えたと添える", () => {
-    const input = { title: "題", lead: "結", sections: [{ id: "a", head: full(10, "前"), blocks: [qa] }, { head: "二", blocks: [{ type: "qa", items: [{ q: `${R}${full(27)}`, a: "a" }] }] }] };
+    const input = { kind: "script", title: "題", lead: "結", sections: [{ id: "a", head: full(10, "前"), blocks: [qa] }, { head: "二", blocks: [{ type: "qa", items: [{ q: `${R}${full(27)}`, a: "a" }] }] }] };
     expect(errorsOf(input)[0]).toContain("節の参照は見出しの字で数える");
   });
 
@@ -665,7 +758,7 @@ describe("節の参照", () => {
     ["見出し10字と26字で36字", 26, true],
     ["見出し10字と27字で37字", 27, false],
   ])("字数は参照を見出しに置き換えて数える: %s", (_name, n, ok) => {
-    const input = { title: "題", lead: "結", sections: [{ id: "a", head: full(10, "前"), blocks: [qa] }, { head: "二", blocks: [{ type: "qa", items: [{ q: `${R}${full(n)}`, a: "a" }] }] }] };
+    const input = { kind: "script", title: "題", lead: "結", sections: [{ id: "a", head: full(10, "前"), blocks: [qa] }, { head: "二", blocks: [{ type: "qa", items: [{ q: `${R}${full(n)}`, a: "a" }] }] }] };
     expect(parseDoc(input).ok).toBe(ok);
   });
 });
