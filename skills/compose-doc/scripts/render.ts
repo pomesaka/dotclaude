@@ -157,6 +157,31 @@ function figure(t: TextRender, svg: string, caption: string | undefined, legend 
   return `<figure>${cap}<div class="tw">${svg}</div>${legend}</figure>`;
 }
 
+/** 日程の図の凡例の札。並びはこの順に固める */
+const TIME_LEGEND = [
+  ["mark", "節目"],
+  ["bad", "注意の節目"],
+  ["tick", "予定の日"],
+  ["mine", "こちらの作業"],
+  ["today", "今日"],
+] as const;
+
+/** 日程の図で使った印だけの凡例。versus は全部の案の行を合わせて1つ出す */
+function timeLegend(axis: Axis, rows: TimelineRow[]): string {
+  const used = new Set<string>();
+  for (const r of rows) {
+    if (r.marks.some((m) => !m.bad)) used.add("mark");
+    if (r.marks.some((m) => m.bad)) used.add("bad");
+    if (r.ticks.length > 0) used.add("tick");
+    if (r.bars.some((b) => b.mine)) used.add("mine");
+  }
+  if (axis.today !== undefined) used.add("today");
+  const items = TIME_LEGEND.filter(([key]) => used.has(key))
+    .map(([key, label]) => `<span class="lgi" data-legend="${key}"><span class="ls ${key}"></span>${label}</span>`)
+    .join("");
+  return items === "" ? "" : `<p class="lg" data-legend>${items}</p>`;
+}
+
 /** 日程の図の svg。題と凡例は呼び出し側が figure で付ける */
 function timeline(t: TextRender, axis: Axis, rows: TimelineRow[], label: string): string {
   const span = axis.to - axis.from + 1;
@@ -347,14 +372,14 @@ function block(t: TextRender, b: Block): string {
         .map((i) => `<tr><td>${t.html(i.q)}</td><td class="arrow">→</td><td>${t.html(i.a)}</td></tr>`)
         .join("")}</tbody></table></div>`;
     case "timeline":
-      return figure(t, timeline(t, b.axis, b.rows, b.title), b.title);
+      return figure(t, timeline(t, b.axis, b.rows, b.title), b.title, timeLegend(b.axis, b.rows));
     case "versus":
       return `<div class="vss">${b.items
         .map(
           (p) =>
             `<div class="vs${p.pick ? " pick" : ""}"${p.pick ? " data-pick" : ""}><div class="vh">${p.pick ? '<span class="pickt">推す</span>' : ""}<b>${t.html(p.title)}</b><span>${t.html(p.point)}</span></div>${figure(t, timeline(t, b.axis, p.rows, p.title), undefined)}</div>`,
         )
-        .join("")}</div>`;
+        .join("")}${timeLegend(b.axis, b.items.flatMap((p) => p.rows))}</div>`;
     case "bars":
       return bars(t, b.title, b.unit, b.items);
     case "flow":
@@ -416,6 +441,8 @@ svg{min-width:900px;width:100%;max-width:1600px;height:auto;font-family:var(--fo
 .fa.remove{stroke:var(--bad);stroke-width:2;stroke-dasharray:6 4}.fa.remove.head{fill:var(--bad);stroke:none}
 .fs.add,.ft.add{fill:var(--good);font-weight:700}.fs.remove,.ft.remove{fill:var(--bad);font-weight:700}.fs.modify,.ft.modify{fill:var(--fg);font-weight:700}
 .lg{margin:8px 0 0;font-size:.82rem;color:var(--muted);display:flex;gap:18px}.lgi{display:flex;align-items:center;gap:6px}
+.ls{display:inline-block}.ls.mark,.ls.bad{width:10px;height:10px;margin:0 2px;transform:rotate(45deg);background:var(--accent)}.ls.bad{background:var(--bad)}
+.ls.tick{width:2px;height:8px;background:var(--accent)}.ls.mine{width:20px;height:12px;border-radius:3px;background:var(--accent-soft);border:1px solid var(--accent)}.ls.today{width:2px;height:14px;background:var(--ask)}
 .sw{display:inline-block;width:20px;height:12px;border:2px solid;border-radius:3px}.sw.add{border-color:var(--good)}.sw.remove{border-color:var(--bad);border-style:dashed}.sw.modify{border-color:var(--fg);border-width:3.5px}
 section.key{background:var(--accent-soft);border-radius:10px;padding:14px 16px}section.key h2{font-size:1.2rem}
 a{color:var(--accent)}code{font-size:.85em}.src code{font-size:1em}

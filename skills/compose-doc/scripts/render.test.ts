@@ -318,6 +318,40 @@ describe("今日の線と同じ日の印", () => {
   });
 });
 
+describe("日程の図の凡例", () => {
+  const legendOf = (block: unknown) => [...renderHtml(docOf(withBlock(block))).matchAll(/data-legend="(\w+)"/g)].map((m) => m[1]);
+  const bar1 = { from: "2027-01-05", text: "棒" };
+  test.each([
+    ["印の無い図", tl([{ label: "行", bars: [bar1] }]), []],
+    ["mark", tl([{ label: "行", marks: [{ at: "2027-01-05", text: "印" }] }]), ["mark"]],
+    ["bad の mark だけ", tl([{ label: "行", marks: [{ at: "2027-01-05", text: "印", bad: true }] }]), ["bad"]],
+    ["tick", tl([{ label: "行", ticks: ["2027-01-05"] }]), ["tick"]],
+    ["mine", tl([{ label: "行", bars: [{ ...bar1, mine: true }] }]), ["mine"]],
+    ["today", tl([{ label: "行", bars: [bar1] }], { today: "2027-01-10" }), ["today"]],
+    [
+      "書いた順に依らず決まった順",
+      tl([{ label: "行", ticks: ["2027-01-20"], bars: [{ ...bar1, mine: true }], marks: [{ at: "2027-01-03", text: "悪", bad: true }, { at: "2027-01-04", text: "印" }] }], { today: "2027-01-10" }),
+      ["mark", "bad", "tick", "mine", "today"],
+    ],
+  ])("%s", (_name, block, expected) => {
+    expect(legendOf(block)).toEqual(expected);
+  });
+
+  test("versus は、片方の案にだけある印も合わせて、凡例を1つ出す", () => {
+    const block = {
+      type: "versus",
+      axis: { from: "2027-01-01", to: "2027-01-31" },
+      items: [
+        { title: "案1", point: "点", rows: [{ label: "行", ticks: ["2027-01-05"] }] },
+        { title: "案2", point: "点", rows: [{ label: "行", bars: [{ ...bar1, mine: true }] }] },
+      ],
+    };
+    const out = renderHtml(docOf(withBlock(block)));
+    expect(out.match(/<p class="lg" data-legend>/g)).toHaveLength(1);
+    expect(legendOf(block)).toEqual(["tick", "mine"]);
+  });
+});
+
 describe("versus", () => {
   const item = (pick: boolean, from = "2027-01-05") => ({ title: "案", point: "点", pick, rows: [{ label: "行", bars: [{ from, text: "棒" }] }] });
   const vs = (items: unknown[]) => withBlock({ type: "versus", axis: { from: "2027-01-01", to: "2027-01-31" }, items });
