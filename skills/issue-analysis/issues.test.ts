@@ -216,7 +216,7 @@ describe("会議の表", () => {
   });
 
   test("compose-doc の資料の table としてそのまま読める", () => {
-    expect(parseDoc({ title: "題", lead: "結論", sections: [{ head: "論点", blocks: [table] }] }).ok).toBe(true);
+    expect(parseDoc({ kind: "script", title: "題", lead: "結論", sections: [{ head: "論点", blocks: [table] }] }).ok).toBe(true);
   });
 });
 
