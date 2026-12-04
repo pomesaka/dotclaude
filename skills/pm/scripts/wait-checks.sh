@@ -2,6 +2,7 @@
 # Waits until every check of a PR has finished, then prints them.
 # Usage: wait-checks.sh <owner/repo> <pr-number>
 # Exits 0 when all passed or were skipped, 1 otherwise.
+# WHY not /steward: it starts only from a line the user types, watches one PR per session on a checked-out branch, pushes its own fixes, and never merges (code.claude.com/docs/en/ship-command, 2026-12-05).
 set -u
 repo="$1"
 pr="$2"
