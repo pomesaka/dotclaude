@@ -1016,7 +1016,14 @@ describe("決めてほしいこと（decide）と推す案の食い違い", () =
     expect(table.match(/class="pickt"/g)).toHaveLength(2);
     expect(table).toContain('<label class="opt" data-pick><input type="radio" name="s1-0-0" value="b">b<span class="pickt">推す</span>');
     expect(table.match(/data-due/g)).toHaveLength(1);
-    expect(table).toContain("12/18まで");
+    expect(table).toContain("2026/12/18まで");
+  });
+
+  test.each([
+    ["2026-12-31", "2026/12/31まで"],
+    ["2027-01-05", "2027/1/5まで"],
+  ])("期限 %s は年を付けて %s と描く（年をまたぐ期限を読み違えない）", (due, want) => {
+    expect(renderHtml(docOf(withBlock(decideOf({ due }))))).toContain(`<td class="due" data-due>${want}</td>`);
   });
 });
 
@@ -1165,6 +1172,15 @@ describe("図の札（mark）とカードの欄の問いと答え", () => {
 
 describe("sequence の描画", () => {
   const html = (block: unknown) => renderHtml(docOf(withBlock(block)));
+  test("凡例の見本は種類ごとに図の矢印と同じ線と矢じりを使う（応答と非同期を見分けられる）", () => {
+    const out = html(seqOf({ messages: (["call", "return", "async"] as const).map((kind, i) => ({ from: i % 2 === 0 ? "a" : "b", to: i % 2 === 0 ? "b" : "a", text: "m", kind })) }));
+    const shapeOf = (frag: string) => [...frag.matchAll(/class="(sa [a-z]+)"/g)].map((m) => m[1]);
+    const sample = (k: string) => shapeOf(out.slice(out.indexOf(`data-legend="${k}"`)).split("</svg>")[0] ?? "");
+    const drawn = (k: string) => shapeOf(out.slice(out.indexOf(`data-kind="${k}"`)).split("</g>")[0] ?? "");
+    for (const k of ["call", "return", "async"]) expect(sample(k)).toEqual(drawn(k));
+    expect(sample("return")).not.toEqual(sample("async"));
+  });
+
   const block = seqOf({
     actors: ["画面", "API", "決済"],
     marks: ["論点"],

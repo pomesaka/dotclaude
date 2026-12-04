@@ -142,10 +142,10 @@ function fieldValue(t: TextRender, v: FieldValue): string {
   }
 }
 
-/** 月/日。期限と日付の札に使う */
-const md = (day: number) => {
+/** 年/月/日。期限に使う。年を省くと、年をまたぐ期限（12月に書いた1月の期限）を前の年と読み違える */
+const ymd = (day: number) => {
   const d = dateOf(day);
-  return `${d.getUTCMonth() + 1}/${d.getUTCDate()}`;
+  return `${d.getUTCFullYear()}/${d.getUTCMonth() + 1}/${d.getUTCDate()}`;
 };
 
 /**
@@ -177,7 +177,7 @@ function decide(t: TextRender, b: DecideBlock, at: string): string {
         return `<label class="opt"${pick ? " data-pick" : ""}><input type="radio" name="${escapeHtml(`${at}-${n}`)}" value="${escapeHtml(t.shown(op))}">${t.html(op)}${pick ? '<span class="pickt">推す</span>' : ""}</label>`;
       })
       .join("");
-    const due = i.due === undefined ? "<td></td>" : `<td class="due" data-due>${md(i.due)}まで</td>`;
+    const due = i.due === undefined ? "<td></td>" : `<td class="due" data-due>${ymd(i.due)}まで</td>`;
     return `<tr data-q="${escapeHtml(t.shown(i.q))}"><td id="${escapeHtml(`${at}-${n}-q`)}">${t.html(i.q)}</td><td><div class="opts" role="radiogroup" aria-labelledby="${escapeHtml(`${at}-${n}-q`)}">${options}</div></td>${due}</tr>`;
   });
   // 手で写す欄は、コピーできない環境でだけ出す（question.html の決まり）
@@ -499,7 +499,18 @@ function flow(t: TextRender, b: FlowBlock): string {
 
 const SEQ_HEAD = 40; // 相手の箱の高さ
 const SEQ_STEP = 44; // 矢印1本の高さ
-const MESSAGE_LABEL: Record<MessageKind, string> = { call: "呼び出し（実線）", return: "応答（点線）", async: "非同期（点線）" };
+const MESSAGE_LABEL: Record<MessageKind, string> = { call: "呼び出し（実線）", return: "応答（点線、開いた矢じり）", async: "非同期（点線、塗った矢じり）" };
+
+/** x1 から x2 への矢印1本。図と凡例の見本で同じ線と矢じりを使う。応答は開いた矢じり、ほかは塗った矢じり */
+function messageArrow(x1: number, x2: number, y: number, kind: MessageKind): string {
+  const dir = x2 > x1 ? 1 : -1;
+  const tip = x2 - dir * 2;
+  const head =
+    kind === "return"
+      ? `<path d="M${(tip - dir * 9).toFixed(1)},${y - 5} L${tip.toFixed(1)},${y} L${(tip - dir * 9).toFixed(1)},${y + 5}" class="sa open"/>`
+      : `<path d="M${tip.toFixed(1)},${y} l${-dir * 9},-5 v10 z" class="sa head"/>`;
+  return `<line x1="${x1.toFixed(1)}" y1="${y}" x2="${(tip - dir * 3).toFixed(1)}" y2="${y}" class="sa ${kind}"/>${head}`;
+}
 
 /** 相手を左から右へ並べ、矢印を書いた順に上から下へ描く。同期の呼び出しは実線、応答と非同期は点線 */
 function sequence(t: TextRender, b: SequenceBlock): string {
@@ -516,13 +527,7 @@ function sequence(t: TextRender, b: SequenceBlock): string {
     const y = SEQ_HEAD + 30 + k * SEQ_STEP;
     const x1 = cx(m.from);
     const x2 = cx(m.to);
-    const dir = x2 > x1 ? 1 : -1;
-    const tip = x2 - dir * 2;
-    const head =
-      m.kind === "return"
-        ? `<path d="M${(tip - dir * 9).toFixed(1)},${y - 5} L${tip.toFixed(1)},${y} L${(tip - dir * 9).toFixed(1)},${y + 5}" class="sa open"/>`
-        : `<path d="M${tip.toFixed(1)},${y} l${-dir * 9},-5 v10 z" class="sa head"/>`;
-    fg.push(`<g data-message data-kind="${m.kind}"><line x1="${x1.toFixed(1)}" y1="${y}" x2="${(tip - dir * 3).toFixed(1)}" y2="${y}" class="sa ${m.kind}"/>${head}</g>`);
+    fg.push(`<g data-message data-kind="${m.kind}">${messageArrow(x1, x2, y, m.kind)}</g>`);
     const mid = (x1 + x2) / 2;
     const w = inkWidth(t.shown(m.text), 12);
     fg.push(`<text x="${mid.toFixed(1)}" y="${y - 7}" text-anchor="middle" class="et">${t.plain(m.text)}</text>`);
@@ -542,7 +547,7 @@ function sequence(t: TextRender, b: SequenceBlock): string {
   const kinds = new Set(b.messages.map((m) => m.kind));
   const legend = MESSAGE_KINDS
     .filter((k) => kinds.has(k))
-    .map((k) => `<span class="lgi" data-legend="${k}"><span class="ls msg ${k}"></span>${MESSAGE_LABEL[k]}</span>`)
+    .map((k) => `<span class="lgi" data-legend="${k}"><svg class="lsv" viewBox="0 0 40 12" aria-hidden="true">${messageArrow(2, 38, 6, k)}</svg>${MESSAGE_LABEL[k]}</span>`)
     .join("");
   return figure(t, `<svg viewBox="0 0 ${W} ${h}" role="img" aria-label="${t.plain(b.title)}">${lines.join("")}${fg.join("")}</svg>`, b.title, `<p class="lg" data-legend>${legend}</p>`);
 }
@@ -776,7 +781,7 @@ svg{min-width:900px;width:100%;max-width:1600px;height:auto;font-family:var(--fo
 .bar.assumed{fill:none;stroke:var(--muted);stroke-width:1.5;stroke-dasharray:5 4}.bar.mine.assumed,.bar.pick.assumed{fill:none;stroke:var(--accent)}.mk.assumed{fill:var(--surface);stroke:var(--accent);stroke-width:2;stroke-dasharray:3 2}
 .mchip rect{fill:var(--surface);stroke:var(--bad);stroke-width:1.5}.mchip text{font-size:12px;font-weight:700;fill:var(--bad)}
 .sa{stroke:var(--fg);stroke-width:1.5}.sa.head{fill:var(--fg);stroke:none}.sa.open{fill:none}.sa.return,.sa.async{stroke-dasharray:6 4}.life{stroke:var(--line);stroke-width:1.5}.et{font-size:12px;fill:var(--fg)}
-.ls.assumed{width:20px;height:12px;border:1.5px dashed var(--muted);border-radius:3px}.ls.msg{width:22px;height:0;border-top:2px solid var(--fg)}.ls.msg.return,.ls.msg.async{border-top-style:dashed}
+.ls.assumed{width:20px;height:12px;border:1.5px dashed var(--muted);border-radius:3px}.lg svg.lsv{min-width:0;width:40px;height:12px;display:inline-block;overflow:visible}
 .ls.init{width:10px;height:10px;border-radius:50%;background:var(--fg)}.ls.final{width:20px;height:12px;border:3px double var(--muted);border-radius:4px}
 section.key{background:var(--accent-soft);border-radius:10px;padding:14px 16px}section.key h2{font-size:1.2rem}
 a{color:var(--accent)}code{font-size:.85em}.src code{font-size:1em}

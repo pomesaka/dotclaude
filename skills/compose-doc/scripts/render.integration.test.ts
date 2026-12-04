@@ -16,10 +16,11 @@ const docOf = (input: unknown): Doc => {
 const script = join(import.meta.dir, "render.ts");
 let browser: Browser;
 let dir: string;
+// WHY 待ち時間: 既定の5秒では、機械が混んでいると Chrome の起動が間に合わずに全部が落ちた（2026-12-05）
 beforeAll(async () => {
   browser = await chromium.launch({ channel: "chrome" });
   dir = mkdtempSync(join(tmpdir(), "compose-doc-render-"));
-});
+}, 60_000);
 afterAll(async () => {
   await browser.close();
   rmSync(dir, { recursive: true, force: true });
@@ -184,6 +185,51 @@ describe("decide の回答をコピー", () => {
     expect(await fb.inputValue()).toBe(want);
     expect(await fb.evaluate((el: HTMLTextAreaElement) => [el.selectionStart, el.selectionEnd])).toEqual([0, want.length]);
     expect(await a.locator("[data-status-line]").textContent()).toBe(copyStatus(false, 0));
+    await page.close();
+  }, 30_000);
+});
+
+// WHY 答えの形と状態の行の文は、render.ts と explain の question.html（render.ts を通さないページ用）の2か所に書かれている。
+// question.html は1つのファイルで配る部品なので render.ts から読み込めない。ここで同じ選び方の結果を突き合わせ、片方だけ変わると落とす
+describe("explain の question.html と答えの形がそろう", () => {
+  const questionHtml = join(import.meta.dir, "..", "..", "explain", "question.html");
+  const CLIPBOARD_OK = "window.__copied=null;Object.defineProperty(navigator,'clipboard',{value:{writeText:(t)=>{window.__copied=t;return Promise.resolve()}}})";
+  const CLIPBOARD_NONE = "Object.defineProperty(navigator,'clipboard',{value:undefined})";
+  const open = async (init: string) => {
+    const page = await browser.newPage();
+    await page.addInitScript(init);
+    await page.goto(`file://${questionHtml}`);
+    const block = page.locator(".q-block");
+    const pageName = (await block.getAttribute("data-page")) ?? "";
+    const q = block.locator(".q").first();
+    const key = (await q.getAttribute("data-key")) ?? "";
+    return { page, block, pageName, q, key };
+  };
+
+  test.each([
+    ["答えた", true],
+    ["答えていない", false],
+  ])("%s問いをコピーした字と状態の行が、answerText と copyStatus に一致する", async (_, answer) => {
+    const { page, block, pageName, q, key } = await open(CLIPBOARD_OK);
+    let picked: string | null = null;
+    if (answer) {
+      await block.locator('[role="tab"]').first().click();
+      const radio = q.locator("input[type=radio]").first();
+      await radio.check();
+      picked = await radio.getAttribute("value");
+    }
+    await block.locator(".q-copy").click();
+    await page.waitForFunction("window.__copied !== null");
+    expect(await page.evaluate("window.__copied")).toBe(answerText(pageName, [{ q: key, picked }]));
+    expect(await block.locator(".q-status").textContent()).toBe(copyStatus(true, answer ? 0 : 1));
+    await page.close();
+  }, 30_000);
+
+  test("コピーできないときの文が copyStatus に一致する", async () => {
+    const { page, block } = await open(CLIPBOARD_NONE);
+    await block.locator(".q-copy").click();
+    await block.locator(".q-fallback").waitFor({ state: "visible" });
+    expect(await block.locator(".q-status").textContent()).toBe(copyStatus(false, 1));
     await page.close();
   }, 30_000);
 });
