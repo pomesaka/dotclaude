@@ -98,8 +98,15 @@ function table(t: TextRender, b: TableBlock): string {
       return `<tr>${cells.join("")}</tr>`;
     })
     .join("");
-  const legend = b.status
-    ? `<ul class="legend" data-status-legend>${b.status.words.map((w) => `<li><span class="st">${t.html(w.word)}</span>${t.html(w.note)}</li>`).join("")}</ul>`
+  // 件数は表の行から数える。手で別の表に写すと、行を直したときに食い違う
+  const status = b.status;
+  const legend = status
+    ? `<ul class="legend" data-status-legend>${status.words
+        .map((w) => {
+          const count = b.rows.filter((r) => r[status.col] === w.word).length;
+          return `<li data-count="${count}"><span class="st">${t.html(w.word)}</span><span class="cnt">${count}件</span>${t.html(w.note)}</li>`;
+        })
+        .join("")}</ul>`
     : "";
   return `${legend}<div class="tw"><table><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
 }
@@ -413,6 +420,7 @@ td:first-child{font-weight:700}
 .pri{color:var(--bad);font-weight:700}
 .st,.chip{display:inline-block;border:1px solid var(--accent);color:var(--accent);border-radius:4px;padding:0 6px;font-size:.8rem;font-weight:700;margin-right:6px;white-space:nowrap}
 .chip{border-color:var(--bad);color:var(--bad)}
+.legend .cnt{font-weight:700;color:var(--fg);margin-right:6px}
 .legend{display:flex;flex-wrap:wrap;gap:6px 18px;margin:0;padding:0;list-style:none;font-size:.85rem;color:var(--muted)}
 .cards{display:flex;flex-direction:column;gap:10px}
 .cards.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));align-items:start}

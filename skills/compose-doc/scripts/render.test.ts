@@ -482,6 +482,18 @@ describe("描画の中身", () => {
     expect(out.indexOf("<table")).toBeGreaterThan(out.indexOf("答えをもらった"));
   });
 
+  test("status の凡例に、その列で語ごとの行の数を出す。0件の語も0と出し、ほかの列の同じ語は数えない", () => {
+    const words = ["済", "未", "保留"].map((word) => ({ word, note: "n" }));
+    const out = renderHtml(
+      docOf(withBlock({ type: "table", cols: ["項目", "状態"], rows: [["済", "未"], ["b", "済"], ["c", "済"]], status: { col: "状態", words } })),
+    );
+    expect([...out.matchAll(/<li data-count="(\d+)"><span class="st">([^<]+)<\/span>/g)].map((m) => [m[2], Number(m[1])])).toEqual([
+      ["済", 2],
+      ["未", 1],
+      ["保留", 0],
+    ]);
+  });
+
   test("bars の棒は最大の値を全幅にして値に比例する", () => {
     const out = renderHtml(docOf(withBlock({ type: "bars", title: "t", unit: "件", items: [{ label: "a", value: 10 }, { label: "b", value: 5 }, { label: "c", value: 0 }] })));
     expect([...out.matchAll(/data-ratio="([\d.]+)"/g)].map((m) => Number(m[1]))).toEqual([1, 0.5]);
