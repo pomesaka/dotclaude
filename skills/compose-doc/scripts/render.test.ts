@@ -287,8 +287,9 @@ describe("文字列を変えても要素が増えない", () => {
               ...(b.side === undefined ? {} : { side: { ...b.side, label: s, edge: s, ...(b.side.sub === undefined ? {} : { sub: s }) } }),
             };
           case "timeline":
-          case "versus":
           case "bars":
+            return { ...b, title: s };
+          case "versus":
             return b;
           default:
             b satisfies never;
@@ -346,6 +347,23 @@ describe("描画の中身", () => {
   test("bars の棒は最大の値を全幅にして値に比例する", () => {
     const out = renderHtml(docOf(withBlock({ type: "bars", title: "t", unit: "件", items: [{ label: "a", value: 10 }, { label: "b", value: 5 }, { label: "c", value: 0 }] })));
     expect([...out.matchAll(/data-ratio="([\d.]+)"/g)].map((m) => Number(m[1]))).toEqual([1, 0.5]);
+  });
+});
+
+describe("図の題", () => {
+  const vs = { type: "versus", axis: { from: "2027-01-01", to: "2027-01-31" }, items: ["案1", "案2"].map((title) => ({ title, point: "点", rows: [{ label: "行", ticks: ["2027-01-02"] }] })) };
+  test.each([
+    ["flow", flowOf({ title: "図の題" })],
+    ["bars", { type: "bars", title: "図の題", unit: "件", items: [{ label: "a", value: 1 }] }],
+    ["timeline", tl([{ label: "行", ticks: ["2027-01-02"] }], { title: "図の題" })],
+  ])("%s の題は、図の上に見える題として出る", (_name, block) => {
+    const out = renderHtml(docOf(withBlock(block)));
+    expect(out.match(/<figcaption>図の題<\/figcaption>/g)).toHaveLength(1);
+    expect(out.indexOf("<figcaption>")).toBeLessThan(out.indexOf("<svg"));
+  });
+
+  test("versus の案の図は、案の題が図の外に出ているので figcaption を出さない", () => {
+    expect(renderHtml(docOf(withBlock(vs)))).not.toContain("<figcaption");
   });
 });
 
@@ -429,6 +447,9 @@ describe("節の参照", () => {
     ["checklist の text", docWith({ type: "checklist", items: [{ label: "l", text: R }] })],
     ["qa の q", docWith({ type: "qa", items: [{ q: R, a: "a" }] })],
     ["qa の a", docWith({ type: "qa", items: [{ q: "q", a: R }] })],
+    ["flow の題", docWith(flowOf({ title: R }))],
+    ["bars の題", docWith({ type: "bars", title: R, unit: "件", items: [{ label: "a", value: 1 }] })],
+    ["timeline の題", docWith(tl([{ label: "行", ticks: ["2027-01-02"] }], { title: R }))],
     [
       "versus の point",
       docWith({ type: "versus", axis: { from: "2027-01-01", to: "2027-01-31" }, items: [R, "p"].map((point) => ({ title: "案", point, rows: [{ label: "行", ticks: ["2027-01-02"] }] })) }),

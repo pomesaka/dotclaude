@@ -151,6 +151,13 @@ function verticalLine(x: number, y1: number, y2: number, inks: Ink[], cls: strin
   return out.join("");
 }
 
+/** 図の外枠。caption は図の上に見える題で、versus の案の図のように題が外に出ているときは省く */
+function figure(t: TextRender, svg: string, caption: string | undefined, legend = ""): string {
+  const cap = caption === undefined ? "" : `<figcaption>${t.html(caption)}</figcaption>`;
+  return `<figure>${cap}<div class="tw">${svg}</div>${legend}</figure>`;
+}
+
+/** 日程の図の svg。題と凡例は呼び出し側が figure で付ける */
 function timeline(t: TextRender, axis: Axis, rows: TimelineRow[], label: string): string {
   const span = axis.to - axis.from + 1;
   const inner = W - LW - 10;
@@ -241,7 +248,7 @@ function timeline(t: TextRender, axis: Axis, rows: TimelineRow[], label: string)
   // 線は文字の位置が決まってから引き、文字の後ろに描く
   const back = grid.map((gx) => verticalLine(gx, 22, h, inks, "grid"));
   if (todayX !== undefined) back.push(verticalLine(todayX, 22, h, inks, "today"));
-  return `<figure><div class="tw"><svg viewBox="0 0 ${W} ${h}" role="img" aria-label="${t.plain(label)}">${back.join("")}${fg.join("")}</svg></div></figure>`;
+  return `<svg viewBox="0 0 ${W} ${h}" role="img" aria-label="${t.plain(label)}">${back.join("")}${fg.join("")}</svg>`;
 }
 
 function bars(t: TextRender, title: string, unit: string, items: { label: string; value: number; pick: boolean }[]): string {
@@ -262,7 +269,7 @@ function bars(t: TextRender, title: string, unit: string, items: { label: string
     ].join("");
   });
   const h = 16 + items.length * 36;
-  return `<figure><div class="tw"><svg viewBox="0 0 ${W} ${h}" role="img" aria-label="${t.plain(title)}">${out.join("")}</svg></div></figure>`;
+  return figure(t, `<svg viewBox="0 0 ${W} ${h}" role="img" aria-label="${t.plain(title)}">${out.join("")}</svg>`, title);
 }
 
 // ---- 部品: 流れ ----
@@ -312,7 +319,12 @@ function flow(t: TextRender, b: FlowBlock): string {
   const legend = CHANGES.filter((c) => changes.has(c))
     .map((c) => `<span class="lgi" data-legend="${c}"><span class="sw ${c}"></span>${CHANGE_LABEL[c]}</span>`)
     .join("");
-  return `<figure><div class="tw"><svg viewBox="0 0 ${W} ${h}" role="img" aria-label="${t.plain(b.title)}">${svg.join("")}</svg></div>${legend === "" ? "" : `<p class="lg" data-legend>${legend}</p>`}</figure>`;
+  return figure(
+    t,
+    `<svg viewBox="0 0 ${W} ${h}" role="img" aria-label="${t.plain(b.title)}">${svg.join("")}</svg>`,
+    b.title,
+    legend === "" ? "" : `<p class="lg" data-legend>${legend}</p>`,
+  );
 }
 
 function block(t: TextRender, b: Block): string {
@@ -330,12 +342,12 @@ function block(t: TextRender, b: Block): string {
         .map((i) => `<tr><td>${t.html(i.q)}</td><td class="arrow">→</td><td>${t.html(i.a)}</td></tr>`)
         .join("")}</tbody></table></div>`;
     case "timeline":
-      return timeline(t, b.axis, b.rows, b.title);
+      return figure(t, timeline(t, b.axis, b.rows, b.title), b.title);
     case "versus":
       return `<div class="vss">${b.items
         .map(
           (p) =>
-            `<div class="vs${p.pick ? " pick" : ""}"${p.pick ? " data-pick" : ""}><div class="vh">${p.pick ? '<span class="pickt">推す</span>' : ""}<b>${t.html(p.title)}</b><span>${t.html(p.point)}</span></div>${timeline(t, b.axis, p.rows, p.title)}</div>`,
+            `<div class="vs${p.pick ? " pick" : ""}"${p.pick ? " data-pick" : ""}><div class="vh">${p.pick ? '<span class="pickt">推す</span>' : ""}<b>${t.html(p.title)}</b><span>${t.html(p.point)}</span></div>${figure(t, timeline(t, b.axis, p.rows, p.title), undefined)}</div>`,
         )
         .join("")}</div>`;
     case "bars":
@@ -382,6 +394,7 @@ td:first-child{font-weight:700}
 .check .box{display:block;width:14px;height:14px;border:2px solid var(--accent);border-radius:3px}
 .qa .arrow{color:var(--muted);width:2em;text-align:center}
 figure{margin:0;background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:12px}
+figcaption{font-weight:700;font-size:.95rem;margin-bottom:6px}
 svg{min-width:900px;width:100%;max-width:1600px;height:auto;font-family:var(--font);display:block}
 .grid{stroke:var(--line)}.ax{font-size:${FS}px;fill:var(--muted)}.rl{font-size:14px;fill:var(--fg);font-weight:700}
 .bar{fill:var(--bar)}.bar.mine,.bar.pick{fill:var(--accent-soft);stroke:var(--accent)}.bt,.bv{font-size:${FS}px;fill:var(--fg)}.ow{font-size:${FS}px;fill:var(--muted)}
