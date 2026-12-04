@@ -3,7 +3,8 @@
 //
 //   bun metrics.ts [--days 7]
 //
-// Prometheus か Loki が ready を返さなければ、そう書いて 1 で終わる。指標と属性の名前は
+// Prometheus か Loki が、間を空けて数回確かめても ready を返さなければ、届かなかった URL と
+// 次に確かめるコマンドを書いて 1 で終わる。指標と属性の名前は
 // ~/github.com/pomesaka/Gengar/docs/otel-metrics-reference.md にある
 const PROMETHEUS = { base: 'http://127.0.0.1:9090', readyPath: '/-/ready' }
 const LOKI = { base: 'http://127.0.0.1:3100', readyPath: '/ready' }
@@ -35,10 +36,40 @@ export const formatRows = (rows: Row[], keys: string[], top: number): string =>
     .map(row => `${Math.round(row.value).toLocaleString('en-US').padStart(14)}  ${keys.map(key => row.labels[key] ?? '-').join('  ')}`)
     .join('\n')
 
-const isReady = async ({ base, readyPath }: { base: string; readyPath: string }): Promise<boolean> => {
-  const ready = await fetch(`${base}${readyPath}`, { signal: AbortSignal.timeout(3_000) }).catch(() => null)
+type Server = { base: string; readyPath: string }
+
+const readyUrl = ({ base, readyPath }: Server): string => `${base}${readyPath}`
+
+const isReady = async (server: Server): Promise<boolean> => {
+  const ready = await fetch(readyUrl(server), { signal: AbortSignal.timeout(3_000) }).catch(() => null)
   return ready !== null && ready.ok
 }
+
+// ready を確かめる回数と間。
+// WHY 待ち直す: 動いている Gengar でも、1 回目だけ ready が返らず、すぐ後の再実行で通ったことがある（2026-12）
+const READY_ATTEMPTS = 5
+const READY_INTERVAL_MS = 2_000
+
+// ready にならないサーバーを、間を空けて attempts 回まで確かめ直す。最後まで ready にならなかったものを返す
+export const waitReady = async <T>(
+  servers: T[],
+  isReadyOf: (server: T) => Promise<boolean>,
+  { attempts, sleep }: { attempts: number; sleep: () => Promise<void> },
+): Promise<T[]> => {
+  let pending = servers
+  for (let attempt = 1; attempt <= attempts && pending.length > 0; attempt++) {
+    if (attempt > 1) await sleep()
+    // WHY reject を ready でないとして扱う: 投げると、届かなかった URL とコマンドの文が出ないまま落ちる
+    const ready = await Promise.all(pending.map(server => isReadyOf(server).catch(() => false)))
+    pending = pending.filter((_, i) => ready[i] !== true)
+  }
+  return pending
+}
+
+// WHY NOT「動いていない」と書く: 届かない理由は、止まっている以外にも起動の途中や一時の遅れがある。
+//   言い切ると、読んだエージェントが確かめずに諦める
+export const notReadyMessage = (urls: string[]): string =>
+  `ready が返らない: ${urls.join(', ')}。Gengar のコンテナが動いているかを /opt/podman/bin/podman ps で確かめる`
 
 // 失敗は投げずに理由の文で返す。並べて投げたクエリの1つが先に落ちても、捕まらない reject で終了コードが 1 にならないように
 const query = async (base: string, path: string, promql: string): Promise<Row[] | string> => {
@@ -60,11 +91,9 @@ const main = async (args: string[]): Promise<void> => {
     process.exit(2)
   }
   const range = `${days}d`
-  const servers = [PROMETHEUS, LOKI]
-  const ready = await Promise.all(servers.map(isReady))
-  const down = servers.filter((_, i) => ready[i] !== true)
+  const down = await waitReady([PROMETHEUS, LOKI], isReady, { attempts: READY_ATTEMPTS, sleep: () => Bun.sleep(READY_INTERVAL_MS) })
   if (down.length > 0) {
-    console.log(`ready が返らない: ${down.map(server => server.base).join(', ')}。Gengar の docker compose が動いていない`)
+    console.log(notReadyMessage(down.map(readyUrl)))
     process.exit(1)
   }
   const prometheus = (promql: string) => query(PROMETHEUS.base, '/api/v1/query', promql)
