@@ -1,8 +1,8 @@
 ---
 name: improve-week
 description: 週末に、サブスクリプションの週の枠の余りを使って、dotclaude の改善と、話題の道具や手法の試しを、予算（既定は週 95%）に達するまで進め、達したら区切って報告する。
+when_to_use: 「トークンが余ってる」「週の枠が余ってる」「余りで改善を進めて」と言われたとき。
 argument-hint: "[予算の%（既定 95）]"
-disable-model-invocation: true
 allowed-tools:
   - mcp__budget__set_budget
   - mcp__budget__read_budget
