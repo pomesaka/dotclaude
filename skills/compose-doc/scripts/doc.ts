@@ -21,6 +21,10 @@ export const LIMIT = {
   markText: 12,
   unit: 8,
   src: 120,
+  flowLabel: 14,
+  flowSub: 10,
+  flowEdge: 6,
+  sideEdge: 10,
 } as const;
 
 export type Item = { text: string; mark?: string };
@@ -66,21 +70,42 @@ export type BarsBlock = {
   items: { label: string; value: number; pick: boolean }[];
 };
 
-export const BLOCK_TYPES = ["table", "cards", "checklist", "qa", "timeline", "versus", "bars"] as const;
+/** 変更の前と後を描くときの、変わるものの種類。無ければ変わらないもの。
+ *  開発の図の決まり（足すものは緑、消すものは赤の点線、変えるものは太線）を、部品の側で守らせる */
+export const CHANGES = ["add", "remove", "modify"] as const;
+export type Change = (typeof CHANGES)[number];
+export type FlowNode = { label: string; sub?: string; change?: Change };
+export type FlowEdge = { text: string; change?: Change };
+/** 箱を左から右へ矢印でつなぐ流れ。side は nodes[at] の下に置く枝の箱で、edge はその矢印の字 */
+export type FlowBlock = {
+  type: "flow";
+  title: string;
+  nodes: FlowNode[];
+  edges: FlowEdge[];
+  side?: FlowNode & { at: number; edge: string };
+};
+
+export const BLOCK_TYPES = ["table", "cards", "checklist", "qa", "timeline", "versus", "bars", "flow"] as const;
 export type BlockType = (typeof BLOCK_TYPES)[number];
-export type Block = TableBlock | CardsBlock | ChecklistBlock | QaBlock | TimelineBlock | VersusBlock | BarsBlock;
+export type Block = TableBlock | CardsBlock | ChecklistBlock | QaBlock | TimelineBlock | VersusBlock | BarsBlock | FlowBlock;
 
 export type Section = { id: string; head: string; key: boolean; blocks: Block[]; src?: string };
 export type Doc = { title: string; lead: string; meta: [string, string][]; src?: string; sections: Section[] };
 
 // ---- 文の中の装飾 ----
 
-export type Token = { kind: "text"; text: string } | { kind: "code"; text: string } | { kind: "link"; text: string; href: string };
+export type Token =
+  | { kind: "text"; text: string }
+  | { kind: "code"; text: string }
+  | { kind: "link"; text: string; href: string }
+  /** 節の参照 [[#id]]。その節の見出しを題にしたリンクとして出す。節の番号は足すとずれるので、id で引く */
+  | { kind: "ref"; id: string };
 
+const REF = /^\[\[#([a-z0-9][a-z0-9-]*)\]\]/;
 const LINK = /^\[([^\]]+)\]\(([^)\s]+)\)/;
 const SAFE_HREF = /^(https?:|mailto:|file:|[^:]*$)/i;
 
-/** `code` と [題](URL) だけを装飾として読む。ほかは文字のまま。誤りは文で返す */
+/** `code`、[題](URL)、[[#節のid]] だけを装飾として読む。ほかは文字のまま。誤りは文で返す */
 export function tokenize(s: string): Token[] | string {
   const out: Token[] = [];
   let text = "";
@@ -97,6 +122,14 @@ export function tokenize(s: string): Token[] | string {
       flush();
       out.push({ kind: "code", text: s.slice(i + 1, j) });
       i = j + 1;
+      continue;
+    }
+    if (s.startsWith("[[#", i)) {
+      const ref = REF.exec(s.slice(i));
+      if (!ref) return "節の参照は [[#id]] の形で書く（id は英小文字、数字、ハイフン）";
+      flush();
+      out.push({ kind: "ref", id: ref[1] ?? "" });
+      i += ref[0].length;
       continue;
     }
     const link = ch === "[" ? LINK.exec(s.slice(i)) : null;
@@ -118,10 +151,22 @@ export function tokenize(s: string): Token[] | string {
 /** 半角として0.5で数える文字。render.ts の文字の幅の見積もりもこれを使う */
 export const isHalf = (code: number) => code <= 0x7e || (code >= 0xff61 && code <= 0xff9f);
 
-/** 読む文字の幅。全角を1、半角を0.5。リンクの先と装飾の記号は数えない */
-export function textWidth(s: string): number {
+/** 節の id から、参照の題にする見出しの文字を引く。見出しの装飾は外す（リンクの中にリンクを入れない） */
+export type Heads = ReadonlyMap<string, string>;
+export function headsOf(sections: readonly { id: string; head: string }[]): Heads {
+  return new Map(sections.map((s) => [s.id, shown(s.head, new Map())]));
+}
+
+/** 画面に出る文字。装飾の記号とリンクの先を外し、参照は見出しの文字にする */
+export function shown(s: string, heads: Heads): string {
   const tokens = tokenize(s);
-  const plain = typeof tokens === "string" ? s : tokens.map((t) => t.text).join("");
+  if (typeof tokens === "string") return s;
+  return tokens.map((t) => (t.kind === "ref" ? (heads.get(t.id) ?? t.id) : t.text)).join("");
+}
+
+/** 読む文字の幅。全角を1、半角を0.5。リンクの先と装飾の記号は数えず、参照は見出しの文字で数える */
+export function textWidth(s: string, heads: Heads = new Map()): number {
+  const plain = shown(s, heads);
   let w = 0;
   for (const ch of plain) w += isHalf(ch.codePointAt(0) ?? 0) ? 0.5 : 1;
   return w;
@@ -131,8 +176,11 @@ export function textWidth(s: string): number {
 
 // 誤りは集めて全部返す。誤りのある値は代わりの空の値で埋めて先へ進むが、
 // 誤りが1件でもあれば parseDoc は doc を返さないので、代わりの値が資料に出ることはない
+type Deferred = { at: string; value: string; limit: number };
 class Ctx {
   errors: string[] = [];
+  /** 節の参照を含む文。見出しが全部そろってから、参照先と字数を確かめる */
+  deferred: Deferred[] = [];
   fail(at: string, msg: string) {
     this.errors.push(`${at}: ${msg}`);
   }
@@ -160,7 +208,7 @@ function list<T>(c: Ctx, v: unknown, at: string, min: number, each: (x: unknown,
   return v.map((x, i) => each(x, `${at}[${i}]`, i));
 }
 
-type TextOpts = { empty?: boolean };
+type TextOpts = { empty?: boolean; noRef?: boolean };
 function text(c: Ctx, v: unknown, at: string, limit: number, opts: TextOpts = {}): string {
   if (typeof v !== "string") {
     c.fail(at, v === undefined ? "必須の欄が無い" : "文字列でない");
@@ -168,10 +216,24 @@ function text(c: Ctx, v: unknown, at: string, limit: number, opts: TextOpts = {}
   }
   if (!opts.empty && v.trim() === "") c.fail(at, "空");
   const tokens = tokenize(v);
-  if (typeof tokens === "string") c.fail(at, `${tokens}:「${v}」`);
-  const w = textWidth(v);
-  if (w > limit) c.fail(at, `${w}字で、上限${limit}字を超える。${SHORTEN_HINT}:「${v}」`);
+  if (typeof tokens === "string") {
+    c.fail(at, `${tokens}:「${v}」`);
+    return v;
+  }
+  if (tokens.some((t) => t.kind === "ref")) {
+    if (opts.noRef) c.fail(at, `ここには節の参照を書けない:「${v}」`);
+    else c.deferred.push({ at, value: v, limit });
+    return v;
+  }
+  checkWidth(c, at, v, limit, new Map());
   return v;
+}
+
+function checkWidth(c: Ctx, at: string, v: string, limit: number, heads: Heads) {
+  const w = textWidth(v, heads);
+  // 参照は見出しの字で数えるので、書いた字より長くなる。止まった理由が分かるように添える
+  const note = heads.size > 0 && w !== textWidth(v) ? "（節の参照は見出しの字で数える）" : "";
+  if (w > limit) c.fail(at, `${w}字${note}で、上限${limit}字を超える。${SHORTEN_HINT}:「${v}」`);
 }
 
 function optText(c: Ctx, v: unknown, at: string, limit: number): string | undefined {
@@ -204,6 +266,13 @@ function date(c: Ctx, v: unknown, at: string, axis?: Axis): number {
   }
   if (axis && (d < axis.from || d > axis.to)) c.fail(at, `${String(v)} が軸の範囲の外`);
   return d;
+}
+
+function changeOf(c: Ctx, v: unknown, at: string): Change | undefined {
+  if (v === undefined) return undefined;
+  const change = CHANGES.find((x) => x === v);
+  if (!change) c.fail(at, `${JSON.stringify(v)} は使えない（${CHANGES.join("、")}のどれか。変わらないものは書かない）`);
+  return change;
 }
 
 function marksOf(c: Ctx, v: unknown, at: string): string[] {
@@ -358,6 +427,38 @@ function block(c: Ctx, v: unknown, at: string): Block | undefined {
       if (items.filter((i) => i.pick).length > 1) c.fail(`${a}.items`, "pick が2つ以上ある。目立たせる棒は1つにする");
       return { type: "bars", title: text(c, o.title, `${a}.title`, LIMIT.head), unit: text(c, o.unit, `${a}.unit`, LIMIT.unit, { empty: true }), items };
     }
+    case "flow": {
+      const o = record(c, v, a, ["type", "title", "nodes", "edges", "side"]);
+      const nodeOf = (x: unknown, xa: string, extra: readonly string[] = []): FlowNode => {
+        const n = record(c, x, xa, ["label", "sub", "change", ...extra]);
+        const node: FlowNode = { label: text(c, n.label, `${xa}.label`, LIMIT.flowLabel) };
+        const sub = optText(c, n.sub, `${xa}.sub`, LIMIT.flowSub);
+        if (sub !== undefined) node.sub = sub;
+        const change = changeOf(c, n.change, `${xa}.change`);
+        if (change !== undefined) node.change = change;
+        return node;
+      };
+      const nodes = list(c, o.nodes, `${a}.nodes`, 0, (x, xa) => nodeOf(x, xa));
+      if (nodes.length < 2 || nodes.length > 5) c.fail(`${a}.nodes`, `箱が${nodes.length}つ。2〜5つにする。超えるなら範囲を分けた図にする`);
+      const edges = list(c, o.edges, `${a}.edges`, 0, (x, xa): FlowEdge => {
+        const e = record(c, x, xa, ["text", "change"]);
+        const edge: FlowEdge = { text: text(c, e.text, `${xa}.text`, LIMIT.flowEdge) };
+        const change = changeOf(c, e.change, `${xa}.change`);
+        if (change !== undefined) edge.change = change;
+        return edge;
+      });
+      if (edges.length !== nodes.length - 1) c.fail(`${a}.edges`, `矢印が${edges.length}つ。箱の数より1つ少ない${Math.max(0, nodes.length - 1)}つにする`);
+      const block: FlowBlock = { type: "flow", title: text(c, o.title, `${a}.title`, LIMIT.head), nodes, edges };
+      if (o.side !== undefined) {
+        const sa = `${a}.side`;
+        const node = nodeOf(o.side, sa, ["at", "edge"]);
+        const raw = isRecord(o.side) ? o.side : {};
+        const at = typeof raw.at === "number" && Number.isInteger(raw.at) ? raw.at : -1;
+        if (at < 0 || at >= nodes.length) c.fail(`${sa}.at`, `${JSON.stringify(raw.at)} は箱の添字でない（0〜${nodes.length - 1}）`);
+        block.side = { ...node, at, edge: text(c, raw.edge, `${sa}.edge`, LIMIT.sideEdge) };
+      }
+      return block;
+    }
     default:
       known satisfies never;
       throw new Error(`部品の種類 ${String(known)} の検査が無い`);
@@ -373,9 +474,10 @@ export function parseDoc(input: unknown): { ok: true; doc: Doc } | { ok: false; 
     ([k, v]): [string, string] => [text(c, k, `meta「${k}」`, LIMIT.label), text(c, v, `meta「${k}」`, LIMIT.cell)],
   );
   const ids = new Set<string>();
+  const autoIds = new Set<string>();
   const sections = list(c, o.sections, "sections", 1, (x, at, i): Section => {
     const s = record(c, x, at, ["id", "head", "key", "blocks", "src"]);
-    const head = text(c, s.head, `${at}.head`, LIMIT.head);
+    const head = text(c, s.head, `${at}.head`, LIMIT.head, { noRef: true });
     const sa = `${at}「${head}」`;
     let id = `s${i + 1}`;
     const auto = s.id === undefined;
@@ -383,6 +485,7 @@ export function parseDoc(input: unknown): { ok: true; doc: Doc } | { ok: false; 
       if (typeof s.id !== "string" || !ID.test(s.id)) c.fail(`${sa}.id`, "英小文字、数字、ハイフンで書く");
       else id = s.id;
     }
+    if (auto) autoIds.add(id);
     if (ids.has(id)) {
       c.fail(`${sa}.id`, auto ? `id を書いていないので「${id}」を付けたが、ほかの節の id と重なる。どちらかの節に別の id を書く` : `「${id}」がほかの節と重なる`);
     }
@@ -393,8 +496,20 @@ export function parseDoc(input: unknown): { ok: true; doc: Doc } | { ok: false; 
     if (src !== undefined) section.src = src;
     return section;
   });
-  const doc: Doc = { title: text(c, o.title, "title", LIMIT.title), lead: text(c, o.lead, "lead", LIMIT.lead), meta, sections };
+  const doc: Doc = { title: text(c, o.title, "title", LIMIT.title, { noRef: true }), lead: text(c, o.lead, "lead", LIMIT.lead), meta, sections };
   const src = optText(c, o.src, "src", LIMIT.src);
   if (src !== undefined) doc.src = src;
+  const heads = headsOf(sections);
+  for (const d of c.deferred) {
+    const tokens = tokenize(d.value);
+    if (typeof tokens === "string") continue;
+    for (const t of tokens) {
+      if (t.kind !== "ref") continue;
+      // WHY 自動の id を引かせない: s1、s2… は節の位置で決まるので、前に節を足すと別の節を指したまま、正しいリンクに見える
+      if (autoIds.has(t.id)) c.fail(d.at, `「[[#${t.id}]]」は id を書いていない節に自動で付けた id。参照される節には id を書く`);
+      else if (!heads.has(t.id)) c.fail(d.at, `「[[#${t.id}]]」の節が無い（書いた id: ${[...heads.keys()].filter((k) => !autoIds.has(k)).join(", ") || "無し"}）`);
+    }
+    checkWidth(c, d.at, d.value, d.limit, heads);
+  }
   return c.errors.length > 0 ? { ok: false, errors: c.errors } : { ok: true, doc };
 }

@@ -26,6 +26,13 @@ import {
   type TableBlock,
   type TimelineRow,
   tokenize,
+  type Change,
+  type FlowBlock,
+  type FlowNode,
+  type Heads,
+  headsOf,
+  shown,
+  CHANGES,
 } from "./doc";
 
 // ---- 文字 ----
@@ -33,31 +40,39 @@ import {
 const escapeHtml = (s: string) =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 
-/** 文を、`code` とリンクだけを装飾してHTMLにする。検査を通った文を受け取る */
-function inline(s: string): string {
-  const tokens = tokenize(s);
-  if (typeof tokens === "string") return escapeHtml(s);
-  return tokens
-    .map((t) => {
-      switch (t.kind) {
-        case "text":
-          return escapeHtml(t.text);
-        case "code":
-          return `<code>${escapeHtml(t.text)}</code>`;
-        case "link":
-          return `<a href="${escapeHtml(t.href)}">${escapeHtml(t.text)}</a>`;
-        default:
-          t satisfies never;
-          return "";
-      }
-    })
-    .join("");
-}
+/** 文の描き方。節の参照を見出しに引くので、資料ごとに作る */
+type TextRender = {
+  /** `code`、リンク、節の参照を装飾してHTMLにする。検査を通った文を受け取る */
+  html: (s: string) => string;
+  /** 装飾を外し、参照は見出しの文字にしてエスケープした文字。svgの中、title、aria-label に使う */
+  plain: (s: string) => string;
+  /** 画面に出る文字（エスケープ前）。svgの文字の幅を見積もるのに使う */
+  shown: (s: string) => string;
+};
 
-/** svgの中の文字は装飾を外して出す */
-function plain(s: string): string {
-  const tokens = tokenize(s);
-  return escapeHtml(typeof tokens === "string" ? s : tokens.map((t) => t.text).join(""));
+function texter(heads: Heads): TextRender {
+  const html = (s: string): string => {
+    const tokens = tokenize(s);
+    if (typeof tokens === "string") return escapeHtml(s);
+    return tokens
+      .map((tk) => {
+        switch (tk.kind) {
+          case "text":
+            return escapeHtml(tk.text);
+          case "code":
+            return `<code>${escapeHtml(tk.text)}</code>`;
+          case "link":
+            return `<a href="${escapeHtml(tk.href)}">${escapeHtml(tk.text)}</a>`;
+          case "ref":
+            return `<a href="#${escapeHtml(tk.id)}" data-ref="${escapeHtml(tk.id)}">${escapeHtml(heads.get(tk.id) ?? tk.id)}</a>`;
+          default:
+            tk satisfies never;
+            return "";
+        }
+      })
+      .join("");
+  };
+  return { html, plain: (s) => escapeHtml(shown(s, heads)), shown: (s) => shown(s, heads) };
 }
 
 /** svgの文字の幅の見積もり。全角は字の大きさ、半角はその0.6倍 */
@@ -71,38 +86,38 @@ function inkWidth(s: string, px: number): number {
 
 // ---- 部品: 表、カード、チェック、問いと答え ----
 
-function table(b: TableBlock): string {
-  const head = b.cols.map((c) => `<th>${inline(c)}</th>`).join("");
+function table(t: TextRender, b: TableBlock): string {
+  const head = b.cols.map((c) => `<th>${t.html(c)}</th>`).join("");
   const rows = b.rows
     .map((r) => {
       const cells = r.map((cell, i) => {
-        if (b.status && i === b.status.col) return `<td><span class="st" data-status="${escapeHtml(cell)}">${inline(cell)}</span></td>`;
-        if (b.marks.includes(cell)) return `<td class="pri" data-mark="${escapeHtml(cell)}">${inline(cell)}</td>`;
-        return `<td>${inline(cell)}</td>`;
+        if (b.status && i === b.status.col) return `<td><span class="st" data-status="${escapeHtml(cell)}">${t.html(cell)}</span></td>`;
+        if (b.marks.includes(cell)) return `<td class="pri" data-mark="${escapeHtml(cell)}">${t.html(cell)}</td>`;
+        return `<td>${t.html(cell)}</td>`;
       });
       return `<tr>${cells.join("")}</tr>`;
     })
     .join("");
   const legend = b.status
-    ? `<ul class="legend" data-status-legend>${b.status.words.map((w) => `<li><span class="st">${inline(w.word)}</span>${inline(w.note)}</li>`).join("")}</ul>`
+    ? `<ul class="legend" data-status-legend>${b.status.words.map((w) => `<li><span class="st">${t.html(w.word)}</span>${t.html(w.note)}</li>`).join("")}</ul>`
     : "";
   return `${legend}<div class="tw"><table><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
-function item(i: Item): string {
-  const mark = i.mark === undefined ? "" : `<span class="chip" data-mark="${escapeHtml(i.mark)}">${inline(i.mark)}</span>`;
-  return `${mark}${inline(i.text)}`;
+function item(t: TextRender, i: Item): string {
+  const mark = i.mark === undefined ? "" : `<span class="chip" data-mark="${escapeHtml(i.mark)}">${t.html(i.mark)}</span>`;
+  return `${mark}${t.html(i.text)}`;
 }
 
-function fieldValue(v: FieldValue): string {
-  if (!v.list) return v.items.map(item).join("");
-  return `<ul>${v.items.map((i) => `<li>${item(i)}</li>`).join("")}</ul>`;
+function fieldValue(t: TextRender, v: FieldValue): string {
+  if (!v.list) return v.items.map((i) => item(t, i)).join("");
+  return `<ul>${v.items.map((i) => `<li>${item(t, i)}</li>`).join("")}</ul>`;
 }
 
-function cards(b: CardsBlock): string {
+function cards(t: TextRender, b: CardsBlock): string {
   const out = b.items.map((c) => {
-    const fields = c.fields.map((f) => `<dt>${inline(f.label)}</dt><dd>${fieldValue(f.value)}</dd>`).join("");
-    return `<div class="card"><div class="ct">${inline(c.title)}</div><dl>${fields}</dl></div>`;
+    const fields = c.fields.map((f) => `<dt>${t.html(f.label)}</dt><dd>${fieldValue(t, f.value)}</dd>`).join("");
+    return `<div class="card"><div class="ct">${t.html(c.title)}</div><dl>${fields}</dl></div>`;
   });
   return `<div class="cards${b.row ? " row" : ""}"${b.row ? " data-row" : ""}>${out.join("")}</div>`;
 }
@@ -136,7 +151,7 @@ function verticalLine(x: number, y1: number, y2: number, inks: Ink[], cls: strin
   return out.join("");
 }
 
-function timeline(axis: Axis, rows: TimelineRow[], label: string): string {
+function timeline(t: TextRender, axis: Axis, rows: TimelineRow[], label: string): string {
   const span = axis.to - axis.from + 1;
   const inner = W - LW - 10;
   const x = (d: number) => LW + ((d - axis.from) / span) * inner;
@@ -144,10 +159,10 @@ function timeline(axis: Axis, rows: TimelineRow[], label: string): string {
   const inks: Ink[] = [];
   const fg: string[] = [];
   const text = (tx: number, baseline: number, s: string, cls: string, px = FS, anchor: "start" | "end" = "start") => {
-    const w = inkWidth(s, px);
+    const w = inkWidth(t.shown(s), px);
     const left = anchor === "start" ? tx : tx - w;
     inks.push(inkAt(left, baseline, w, px));
-    fg.push(`<text x="${tx.toFixed(1)}" y="${baseline.toFixed(1)}" class="${cls}"${anchor === "end" ? ' text-anchor="end"' : ""}>${plain(s)}</text>`);
+    fg.push(`<text x="${tx.toFixed(1)}" y="${baseline.toFixed(1)}" class="${cls}"${anchor === "end" ? ' text-anchor="end"' : ""}>${t.plain(s)}</text>`);
   };
 
   let y = AXIS_H + 6;
@@ -157,8 +172,8 @@ function timeline(axis: Axis, rows: TimelineRow[], label: string): string {
     const markH = r.marks.length > 0 ? 22 : 0;
     const barY = y + markH + 4;
     text(0, marksOnly ? y + 16 : barY + 17, r.label, "rl", 14);
-    for (const t of r.ticks) {
-      const tx = x(t);
+    for (const tick of r.ticks) {
+      const tx = x(tick);
       fg.push(`<line x1="${tx.toFixed(1)}" y1="${barY + 25}" x2="${tx.toFixed(1)}" y2="${barY + 31}" class="tick"/>`);
     }
     for (const bar of r.bars) {
@@ -168,7 +183,7 @@ function timeline(axis: Axis, rows: TimelineRow[], label: string): string {
       // 字と担当を、棒の中、棒の右、棒の左の順に、収まる所へ置く。
       // 棒の左は行の名前の列（LW）より右に限る。どこにも収まらなければ右に出し、check-layout のはみ出しに任せる
       const parts = [{ s: bar.text, cls: "bt" }, ...(bar.owner === undefined ? [] : [{ s: bar.owner, cls: "ow" }])];
-      const widthOf = (ps: typeof parts) => ps.reduce((sum, p) => sum + inkWidth(p.s, FS) + 8, -8);
+      const widthOf = (ps: typeof parts) => ps.reduce((sum, p) => sum + inkWidth(t.shown(p.s), FS) + 8, -8);
       const inside = parts.filter((_, i) => widthOf(parts.slice(0, i + 1)) + 12 <= x2 - x1);
       if (inside.length === 0 || inside[0] !== parts[0]) inside.length = 0;
       const outside = parts.slice(inside.length);
@@ -176,14 +191,14 @@ function timeline(axis: Axis, rows: TimelineRow[], label: string): string {
       for (const p of inside) {
         // 棒の中は棒の色の上なので、担当も薄い色にしない（暗いテーマで比が足りない）
         text(ix, barY + 17, p.s, "bt");
-        ix += inkWidth(p.s, FS) + 8;
+        ix += inkWidth(t.shown(p.s), FS) + 8;
       }
       if (outside.length > 0) {
         const total = widthOf(outside);
         let ox = x2 + 6 + total <= W - 2 || x1 - 6 - total < LW + 4 ? x2 + 6 : x1 - 6 - total;
         for (const p of outside) {
           text(ox, barY + 17, p.s, p.cls);
-          ox += inkWidth(p.s, FS) + 8;
+          ox += inkWidth(t.shown(p.s), FS) + 8;
         }
       }
     }
@@ -191,7 +206,7 @@ function timeline(axis: Axis, rows: TimelineRow[], label: string): string {
       const mx = x(m.at);
       const cy = y + 11;
       fg.push(`<path d="M${mx.toFixed(1)},${cy - 7} l7,7 l-7,7 l-7,-7 z" class="mk${m.bad ? " bad" : ""}"/>`);
-      const w = inkWidth(m.text, FS);
+      const w = inkWidth(t.shown(m.text), FS);
       if (mx + 11 + w <= W - 2) text(mx + 11, cy + 5, m.text, `mt${m.bad ? " bad" : ""}`);
       else text(mx - 11, cy + 5, m.text, `mt${m.bad ? " bad" : ""}`, FS, "end");
     }
@@ -226,10 +241,10 @@ function timeline(axis: Axis, rows: TimelineRow[], label: string): string {
   // 線は文字の位置が決まってから引き、文字の後ろに描く
   const back = grid.map((gx) => verticalLine(gx, 22, h, inks, "grid"));
   if (todayX !== undefined) back.push(verticalLine(todayX, 22, h, inks, "today"));
-  return `<figure><div class="tw"><svg viewBox="0 0 ${W} ${h}" role="img" aria-label="${plain(label)}">${back.join("")}${fg.join("")}</svg></div></figure>`;
+  return `<figure><div class="tw"><svg viewBox="0 0 ${W} ${h}" role="img" aria-label="${t.plain(label)}">${back.join("")}${fg.join("")}</svg></div></figure>`;
 }
 
-function bars(title: string, unit: string, items: { label: string; value: number; pick: boolean }[]): string {
+function bars(t: TextRender, title: string, unit: string, items: { label: string; value: number; pick: boolean }[]): string {
   const max = Math.max(...items.map((i) => i.value));
   const fmt = new Intl.NumberFormat("ja-JP");
   const valueOf = (v: number) => `${fmt.format(v)}${unit === "" ? "" : ` ${unit}`}`;
@@ -241,40 +256,92 @@ function bars(title: string, unit: string, items: { label: string; value: number
     const len = ratio * full;
     const value = valueOf(it.value);
     return [
-      `<text x="0" y="${y + 17}" class="rl">${plain(it.label)}</text>`,
+      `<text x="0" y="${y + 17}" class="rl">${t.plain(it.label)}</text>`,
       len > 0 ? `<rect x="${LW}" y="${y}" width="${len.toFixed(1)}" height="24" rx="3" class="bar${it.pick ? " pick" : ""}" data-ratio="${ratio.toFixed(4)}"/>` : "",
-      `<text x="${(LW + len + 8).toFixed(1)}" y="${y + 17}" class="bv">${plain(value)}</text>`,
+      `<text x="${(LW + len + 8).toFixed(1)}" y="${y + 17}" class="bv">${t.plain(value)}</text>`,
     ].join("");
   });
   const h = 16 + items.length * 36;
-  return `<figure><div class="tw"><svg viewBox="0 0 ${W} ${h}" role="img" aria-label="${plain(title)}">${out.join("")}</svg></div></figure>`;
+  return `<figure><div class="tw"><svg viewBox="0 0 ${W} ${h}" role="img" aria-label="${t.plain(title)}">${out.join("")}</svg></div></figure>`;
 }
 
-function block(b: Block): string {
+// ---- 部品: 流れ ----
+
+const CHANGE_LABEL: Record<Change, string> = { add: "足すもの", remove: "消すもの", modify: "変えるもの" };
+const FLOW_GAP = 64;
+// 箱の幅は、箱の数によらず5つ並ぶときの幅にする。変更の前と後を並べたとき、同じ位置の箱が上下でそろう
+const FLOW_BW = (W - FLOW_GAP * 4) / 5;
+const FLOW_BH = 56;
+const FLOW_TOP = 28;
+
+function flow(t: TextRender, b: FlowBlock): string {
+  const svg: string[] = [];
+  const cls = (base: string, change: Change | undefined) => (change === undefined ? base : `${base} ${change}`);
+  const mark = (change: Change | undefined) => (change === undefined ? "" : ` data-change="${change}"`);
+  const box = (x: number, y: number, n: FlowNode, role: "node" | "side") => {
+    svg.push(`<rect x="${x.toFixed(1)}" y="${y}" width="${FLOW_BW.toFixed(1)}" height="${FLOW_BH}" rx="6" class="${cls("fb", n.change)}" data-flow-${role}${mark(n.change)}/>`);
+    const cx = x + FLOW_BW / 2;
+    svg.push(`<text x="${cx.toFixed(1)}" y="${n.sub === undefined ? y + 33 : y + 24}" text-anchor="middle" class="fl">${t.plain(n.label)}</text>`);
+    if (n.sub !== undefined) svg.push(`<text x="${cx.toFixed(1)}" y="${y + 44}" text-anchor="middle" class="${cls("fs", n.change)}">${t.plain(n.sub)}</text>`);
+  };
+  const xOf = (i: number) => i * (FLOW_BW + FLOW_GAP);
+  b.nodes.forEach((n, i) => box(xOf(i), FLOW_TOP, n, "node"));
+  const y = FLOW_TOP + FLOW_BH / 2;
+  b.edges.forEach((e, i) => {
+    const x1 = xOf(i) + FLOW_BW;
+    const x2 = xOf(i + 1);
+    const c = cls("fa", e.change);
+    svg.push(`<line x1="${(x1 + 2).toFixed(1)}" y1="${y}" x2="${(x2 - 6).toFixed(1)}" y2="${y}" class="${c}" data-flow-edge${mark(e.change)}/><path d="M${(x2 - 2).toFixed(1)},${y} l-8,-5 v10 z" class="${c} head"/>`);
+    // 矢印の字は箱の列の上に置く。矢印の間（64）より長い字も、箱の上の余白に収まる
+    svg.push(`<text x="${((x1 + x2) / 2).toFixed(1)}" y="${FLOW_TOP - 9}" text-anchor="middle" class="${cls("ft", e.change)}">${t.plain(e.text)}</text>`);
+  });
+  let h = FLOW_TOP + FLOW_BH + 8;
+  if (b.side) {
+    const x = xOf(b.side.at);
+    const sy = FLOW_TOP + FLOW_BH + 56;
+    box(x, sy, b.side, "side");
+    const cx = x + FLOW_BW / 2;
+    const c = cls("fa", b.side.change);
+    svg.push(`<line x1="${cx.toFixed(1)}" y1="${FLOW_TOP + FLOW_BH + 2}" x2="${cx.toFixed(1)}" y2="${sy - 6}" class="${c}"/><path d="M${cx.toFixed(1)},${sy - 2} l-5,-8 h10 z" class="${c} head"/>`);
+    // 矢印の字は矢印の右に置き、右の端を越えるなら左に置く
+    const right = cx + 10 + inkWidth(t.shown(b.side.edge), 12) <= W - 2;
+    svg.push(`<text x="${(right ? cx + 10 : cx - 10).toFixed(1)}" y="${FLOW_TOP + FLOW_BH + 33}"${right ? "" : ' text-anchor="end"'} class="${cls("ft", b.side.change)}">${t.plain(b.side.edge)}</text>`);
+    h = sy + FLOW_BH + 8;
+  }
+  const changes = new Set([...b.nodes, ...b.edges, ...(b.side ? [b.side] : [])].map((x) => x.change));
+  const legend = CHANGES.filter((c) => changes.has(c))
+    .map((c) => `<span class="lgi" data-legend="${c}"><span class="sw ${c}"></span>${CHANGE_LABEL[c]}</span>`)
+    .join("");
+  return `<figure><div class="tw"><svg viewBox="0 0 ${W} ${h}" role="img" aria-label="${t.plain(b.title)}">${svg.join("")}</svg></div>${legend === "" ? "" : `<p class="lg" data-legend>${legend}</p>`}</figure>`;
+}
+
+function block(t: TextRender, b: Block): string {
   switch (b.type) {
     case "table":
-      return table(b);
+      return table(t, b);
     case "cards":
-      return cards(b);
+      return cards(t, b);
     case "checklist":
       return `<div class="tw"><table class="check"><tbody>${b.items
-        .map((i) => `<tr><td class="boxc"><span class="box"></span></td><td class="cl">${inline(i.label)}</td><td>${inline(i.text)}</td></tr>`)
+        .map((i) => `<tr><td class="boxc"><span class="box"></span></td><td class="cl">${t.html(i.label)}</td><td>${t.html(i.text)}</td></tr>`)
         .join("")}</tbody></table></div>`;
     case "qa":
       return `<div class="tw"><table class="qa"><tbody>${b.items
-        .map((i) => `<tr><td>${inline(i.q)}</td><td class="arrow">→</td><td>${inline(i.a)}</td></tr>`)
+        .map((i) => `<tr><td>${t.html(i.q)}</td><td class="arrow">→</td><td>${t.html(i.a)}</td></tr>`)
         .join("")}</tbody></table></div>`;
     case "timeline":
-      return timeline(b.axis, b.rows, b.title);
+      return timeline(t, b.axis, b.rows, b.title);
     case "versus":
       return `<div class="vss">${b.items
         .map(
           (p) =>
-            `<div class="vs${p.pick ? " pick" : ""}"${p.pick ? " data-pick" : ""}><div class="vh">${p.pick ? '<span class="pickt">推す</span>' : ""}<b>${inline(p.title)}</b><span>${inline(p.point)}</span></div>${timeline(b.axis, p.rows, p.title)}</div>`,
+            `<div class="vs${p.pick ? " pick" : ""}"${p.pick ? " data-pick" : ""}><div class="vh">${p.pick ? '<span class="pickt">推す</span>' : ""}<b>${t.html(p.title)}</b><span>${t.html(p.point)}</span></div>${timeline(t, b.axis, p.rows, p.title)}</div>`,
         )
         .join("")}</div>`;
     case "bars":
-      return bars(b.title, b.unit, b.items);
+      return bars(t, b.title, b.unit, b.items);
+    case "flow":
+      return flow(t, b);
     default:
       b satisfies never;
       return "";
@@ -283,9 +350,9 @@ function block(b: Block): string {
 
 // ---- ページ ----
 
-const DARK = "--bg:#121716;--surface:#1a201f;--fg:#e3e9e7;--muted:#9aa5a2;--line:#2e3836;--bar:#3a4644;--accent:#6cc3b8;--accent-soft:#1d3532;--ask:#f0a656;--bad:#f2867d;color-scheme:dark";
+const DARK = "--bg:#121716;--surface:#1a201f;--fg:#e3e9e7;--muted:#9aa5a2;--line:#2e3836;--bar:#3a4644;--accent:#6cc3b8;--accent-soft:#1d3532;--ask:#f0a656;--bad:#f2867d;--good:#7fd18a;color-scheme:dark";
 const CSS = `
-:root{--bg:#f5f7f7;--surface:#fff;--fg:#18201f;--muted:#5b6461;--line:#d5dcda;--bar:#dfe5e3;--accent:#1f6f68;--accent-soft:#dcefec;--ask:#9a4d00;--bad:#b3261e;
+:root{--bg:#f5f7f7;--surface:#fff;--fg:#18201f;--muted:#5b6461;--line:#d5dcda;--bar:#dfe5e3;--accent:#1f6f68;--accent-soft:#dcefec;--ask:#9a4d00;--bad:#b3261e;--good:#2e7d32;
 --font:"Noto Sans JP","Hiragino Sans","Yu Gothic",Meiryo,sans-serif;color-scheme:light}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){${DARK}}}
 :root[data-theme="dark"]{${DARK}}
@@ -323,25 +390,35 @@ svg{min-width:900px;width:100%;max-width:1600px;height:auto;font-family:var(--fo
 .vss{display:flex;flex-direction:column;gap:10px}.vs{border:1px solid var(--line);border-radius:8px;padding:10px;background:var(--surface)}.vs figure{border:0;padding:4px 0 0}
 .vs.pick{border:2px solid var(--accent)}.vh{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}.vh span{color:var(--muted);font-size:.9rem}
 .vh .pickt{background:var(--accent);color:var(--surface);border-radius:4px;padding:0 6px;font-size:.78rem;font-weight:700}
+.fb{fill:var(--surface);stroke:var(--muted)}.fb.add{stroke:var(--good);stroke-width:2.5}.fb.remove{stroke:var(--bad);stroke-width:2;stroke-dasharray:6 4}.fb.modify{stroke:var(--fg);stroke-width:3.5}
+.fl{font-size:${FS}px;font-weight:700;fill:var(--fg)}.fs,.ft{font-size:12px;fill:var(--muted)}
+.fa{stroke:var(--muted);stroke-width:1.5}.fa.head{fill:var(--muted);stroke:none}
+.fa.add{stroke:var(--good);stroke-width:2}.fa.add.head{fill:var(--good);stroke:none}
+.fa.modify{stroke:var(--fg);stroke-width:3.5}.fa.modify.head{fill:var(--fg);stroke:none}
+.fa.remove{stroke:var(--bad);stroke-width:2;stroke-dasharray:6 4}.fa.remove.head{fill:var(--bad);stroke:none}
+.fs.add,.ft.add{fill:var(--good);font-weight:700}.fs.remove,.ft.remove{fill:var(--bad);font-weight:700}.fs.modify,.ft.modify{fill:var(--fg);font-weight:700}
+.lg{margin:8px 0 0;font-size:.82rem;color:var(--muted);display:flex;gap:18px}.lgi{display:flex;align-items:center;gap:6px}
+.sw{display:inline-block;width:20px;height:12px;border:2px solid;border-radius:3px}.sw.add{border-color:var(--good)}.sw.remove{border-color:var(--bad);border-style:dashed}.sw.modify{border-color:var(--fg);border-width:3.5px}
 section.key{background:var(--accent-soft);border-radius:10px;padding:14px 16px}section.key h2{font-size:1.2rem}
 a{color:var(--accent)}code{font-size:.85em}.src code{font-size:1em}
 `;
 
 export function renderHtml(doc: Doc): string {
-  const meta = doc.meta.length > 0 ? `<ul class="meta">${doc.meta.map(([k, v]) => `<li><b>${inline(k)}</b>${inline(v)}</li>`).join("")}</ul>` : "";
+  const t = texter(headsOf(doc.sections));
+  const meta = doc.meta.length > 0 ? `<ul class="meta">${doc.meta.map(([k, v]) => `<li><b>${t.html(k)}</b>${t.html(v)}</li>`).join("")}</ul>` : "";
   const secs = doc.sections.map((s, i) => {
-    const body = s.blocks.map(block).join("");
-    const src = s.src === undefined ? "" : `<p class="src">${inline(s.src)}</p>`;
+    const body = s.blocks.map((b) => block(t, b)).join("");
+    const src = s.src === undefined ? "" : `<p class="src">${t.html(s.src)}</p>`;
     const key = s.key ? ' class="key" data-key' : "";
-    return `<section id="${escapeHtml(s.id)}"${key}><h2><span class="no">${i + 1}</span>${inline(s.head)}</h2>${body}${src}</section>`;
+    return `<section id="${escapeHtml(s.id)}"${key}><h2><span class="no">${i + 1}</span>${t.html(s.head)}</h2>${body}${src}</section>`;
   });
-  const src = doc.src === undefined ? "" : `<p class="src">${inline(doc.src)}</p>`;
+  const src = doc.src === undefined ? "" : `<p class="src">${t.html(doc.src)}</p>`;
   return `<!doctype html>
 <html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${plain(doc.title)}</title>
+<title>${t.plain(doc.title)}</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&display=swap">
 <style>${CSS}</style></head><body><div class="wrap">
-<header><h1>${inline(doc.title)}</h1><p class="lead">${inline(doc.lead)}</p>${meta}${src}</header>
+<header><h1>${t.html(doc.title)}</h1><p class="lead">${t.html(doc.lead)}</p>${meta}${src}</header>
 ${secs.join("\n")}
 </div></body></html>
 `;

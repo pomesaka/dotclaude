@@ -33,6 +33,7 @@
 | 主張を積み上げる節 | 節の`head`を言いたいことの1文にする。推す案の節は`key: true` |
 | 案の比較 | 日程で比べるなら`versus`にし、推す案に`pick`を付ける。観点で比べるなら`table`（列が案）にし、推す案の節に`key: true`を付ける。`marks`の印は注意の色で出るので、推す案には使わない |
 | 数の比較 | `bars` |
+| 変更の前と後 | 同じ節に`flow`を2つ並べる。後の方の足すものに`"change": "add"`、消すものに`"remove"`、変えるものに`"modify"`を付ける。消すものも後の図の列に残し、変わらない箱は前と同じ順に書く。`side`は、列の箱から枝分かれする先を1つ描くときだけ使う |
 | 事実、前提、判断と確かさ | `table`に確かさの列を置き、`status`で語を「確かめた」「読んだだけ」「推測」に限る |
 | 決めてほしいこと | `checklist` |
 | 出典 | 節の`src` |
@@ -48,6 +49,25 @@
     ], "src": "出典: [移行の調査](./survey.md)" },
     { "head": "決めてほしいこと", "blocks": [
       { "type": "checklist", "items": [{ "label": "方式", "text": "段階移行でよいか" }] }
+    ] }
+  ]
+}
+```
+
+変更の前と後を並べる節は、次のように書く。
+
+```json
+{
+  "title": "<案件> 出す手順の変更",
+  "lead": "手で確かめる段をやめ、PRのレビューを足す",
+  "sections": [
+    { "id": "change", "head": "レビューを足し、手で確かめる段をやめる", "blocks": [
+      { "type": "flow", "title": "今", "nodes": [{ "label": "develop" }, { "label": "手で確かめる" }, { "label": "main" }],
+        "edges": [{ "text": "push" }, { "text": "merge" }] },
+      { "type": "flow", "title": "変えた後",
+        "nodes": [{ "label": "develop" }, { "label": "手で確かめる", "change": "remove" }, { "label": "レビュー", "sub": "PRで2人", "change": "add" }, { "label": "main" }],
+        "edges": [{ "text": "push", "change": "remove" }, { "text": "PR", "change": "add" }, { "text": "merge" }],
+        "side": { "at": 3, "label": "監視", "edge": "通知", "change": "add" } }
     ] }
   ]
 }

@@ -23,6 +23,10 @@ const docOf = (input: unknown): Doc => {
 };
 const full = (n: number, ch = "あ") => ch.repeat(n);
 const tl = (rows: unknown[], extra: Record<string, unknown> = {}) => ({ type: "timeline", title: "日程", from: "2027-01-01", to: "2027-01-31", rows, ...extra });
+/** 箱2つと矢印1つの flow。欄を差し替えて使う */
+const flowOf = (extra: Record<string, unknown> = {}) => ({ type: "flow", title: "流れ", nodes: [{ label: "a" }, { label: "b" }], edges: [{ text: "e" }], ...extra });
+const nodes = (n: number) => Array.from({ length: n }, (_, i) => ({ label: `n${i}` }));
+const edges = (n: number) => Array.from({ length: n }, (_, i) => ({ text: `e${i}` }));
 const bar = (b: Record<string, unknown>) => tl([{ label: "行", bars: [{ text: "棒", from: "2027-01-05", ...b }] }]);
 
 describe("字数の数え方", () => {
@@ -71,6 +75,13 @@ describe("欄ごとの上限", () => {
     ["versus の point", LIMIT.cell, (s) => withBlock({ type: "versus", axis: { from: "2027-01-01", to: "2027-01-31" }, items: [s, "点"].map((point) => ({ title: "案", point, rows: [{ label: "行", ticks: ["2027-01-02"] }] })) })],
     ["bars の名前", LIMIT.rowLabel, (s) => withBlock({ type: "bars", title: "t", unit: "件", items: [{ label: s, value: 1 }] })],
     ["bars の題", LIMIT.head, (s) => withBlock({ type: "bars", title: s, unit: "件", items: [{ label: "a", value: 1 }] })],
+    ["flow の題", LIMIT.head, (s) => withBlock(flowOf({ title: s }))],
+    ["flow の箱の名前", LIMIT.flowLabel, (s) => withBlock(flowOf({ nodes: [{ label: s }, { label: "b" }] }))],
+    ["flow の箱の添え書き", LIMIT.flowSub, (s) => withBlock(flowOf({ nodes: [{ label: "a", sub: s }, { label: "b" }] }))],
+    ["flow の矢印の字", LIMIT.flowEdge, (s) => withBlock(flowOf({ edges: [{ text: s }] }))],
+    ["flow の枝の名前", LIMIT.flowLabel, (s) => withBlock(flowOf({ side: { at: 0, label: s, edge: "e" } }))],
+    ["flow の枝の添え書き", LIMIT.flowSub, (s) => withBlock(flowOf({ side: { at: 0, label: "l", sub: s, edge: "e" } }))],
+    ["flow の枝の矢印の字", LIMIT.sideEdge, (s) => withBlock(flowOf({ side: { at: 0, label: "l", edge: s } }))],
     ["bars の単位", LIMIT.unit, (s) => withBlock({ type: "bars", title: "t", unit: s, items: [{ label: "a", value: 1 }] })],
   ];
   test.each(cases)("%s: 上限ちょうどは通り、半角1字足すと止まる", (_name, limit, make) => {
@@ -155,6 +166,26 @@ describe("部品ごとの形", () => {
     ["bars の値が0", { type: "bars", title: "t", unit: "件", items: [{ label: "a", value: 0 }] }, true],
     ["bars の値が負", { type: "bars", title: "t", unit: "件", items: [{ label: "a", value: -1 }] }, false],
     ["bars の値が文字列", { type: "bars", title: "t", unit: "件", items: [{ label: "a", value: "3" }] }, false],
+    ["flow 箱2つ・矢印1つ", flowOf({ nodes: nodes(2), edges: edges(1) }), true],
+    ["flow 箱5つ・矢印4つ", flowOf({ nodes: nodes(5), edges: edges(4) }), true],
+    ["flow 箱1つ・矢印0", flowOf({ nodes: nodes(1), edges: edges(0) }), false],
+    ["flow 箱6つ・矢印5つ", flowOf({ nodes: nodes(6), edges: edges(5) }), false],
+    ["flow 箱3つ・矢印1つ", flowOf({ nodes: nodes(3), edges: edges(1) }), false],
+    ["flow 箱3つ・矢印3つ", flowOf({ nodes: nodes(3), edges: edges(3) }), false],
+    ["flow 枝の at が0", flowOf({ side: { at: 0, label: "l", edge: "e" } }), true],
+    ["flow 枝の at が箱の数-1", flowOf({ side: { at: 1, label: "l", edge: "e" } }), true],
+    ["flow 枝の at が箱の数", flowOf({ side: { at: 2, label: "l", edge: "e" } }), false],
+    ["flow 枝の at が-1", flowOf({ side: { at: -1, label: "l", edge: "e" } }), false],
+    ["flow 枝の at が1.5", flowOf({ side: { at: 1.5, label: "l", edge: "e" } }), false],
+    ["flow 枝の at が文字列", flowOf({ side: { at: "0", label: "l", edge: "e" } }), false],
+    ["flow 枝の at が無い", flowOf({ side: { label: "l", edge: "e" } }), false],
+    [
+      "flow の change に add と remove",
+      flowOf({ nodes: [{ label: "a", change: "add" }, { label: "b" }], edges: [{ text: "e", change: "remove" }], side: { at: 0, label: "l", edge: "e", change: "add" } }),
+      true,
+    ],
+    ["flow の change に modify", flowOf({ edges: [{ text: "e", change: "modify" }] }), true],
+    ["flow の change に知らない語", flowOf({ nodes: [{ label: "a", change: "move" }, { label: "b" }] }), false],
     ["bars の pick が2つ", { type: "bars", title: "t", unit: "件", items: [{ label: "a", value: 1, pick: true }, { label: "b", value: 2, pick: true }] }, false],
   ])("%s", (_name, block, ok) => {
     expect(parseDoc(withBlock(block)).ok).toBe(ok);
@@ -247,6 +278,14 @@ describe("文字列を変えても要素が増えない", () => {
             return { ...b, cols: b.cols.map(() => s), rows: b.rows.map((r) => r.map((c, i) => (b.status?.col === i || b.marks.includes(c) || c === "" ? c : s))) };
           case "cards":
             return { ...b, items: b.items.map((c) => ({ title: s, fields: c.fields.map((f) => ({ label: s, value: { ...f.value, items: f.value.items.map((i) => ({ ...i, text: s })) } })) })) };
+          case "flow":
+            return {
+              ...b,
+              title: s,
+              nodes: b.nodes.map((n) => ({ ...n, label: s, ...(n.sub === undefined ? {} : { sub: s }) })),
+              edges: b.edges.map((e) => ({ ...e, text: s })),
+              ...(b.side === undefined ? {} : { side: { ...b.side, label: s, edge: s, ...(b.side.sub === undefined ? {} : { sub: s }) } }),
+            };
           case "timeline":
           case "versus":
           case "bars":
@@ -321,5 +360,141 @@ describe("型のファイルの例が検査を通る", () => {
   });
   test.each(examples)("%s", (_name, json) => {
     expect(errorsOf(JSON.parse(json))).toEqual([]);
+  });
+});
+
+describe("flow の描画", () => {
+  const html = (block: unknown) => renderHtml(docOf(withBlock(block)));
+  const attrs = (out: string, name: string) =>
+    [...out.matchAll(new RegExp(`<rect x="([\\d.]+)" y="(\\d+)" width="([\\d.]+)"[^>]*data-flow-${name}`, "g"))].map((m) => ({
+      cx: Number(m[1]) + Number(m[3]) / 2,
+      y: Number(m[2]),
+    }));
+
+  test("箱3つ・矢印2つ・枝で、箱4つと矢印3本。枝は nodes[at] の真下", () => {
+    const out = html({ ...flowOf({ nodes: nodes(3), edges: edges(2) }), side: { at: 1, label: "l", edge: "e" } });
+    const boxes = attrs(out, "node");
+    const [side] = attrs(out, "side");
+    expect(boxes).toHaveLength(3);
+    expect(out.match(/data-flow-edge/g)).toHaveLength(2);
+    expect(out.match(/<line [^>]*class="fa"/g)).toHaveLength(3);
+    expect(side?.cx).toBeCloseTo(boxes[1]?.cx ?? Number.NaN);
+    expect(side?.y).toBeGreaterThan(boxes[1]?.y ?? Number.POSITIVE_INFINITY);
+  });
+
+  test("change の印は、change を書いた要素だけに付く", () => {
+    const out = html(flowOf({ nodes: [{ label: "a", change: "add" }, { label: "b" }, { label: "c" }], edges: [{ text: "x" }, { text: "y", change: "remove" }] }));
+    expect(out.match(/data-flow-node data-change="add"/g)).toHaveLength(1);
+    expect(out.match(/data-flow-edge data-change="remove"/g)).toHaveLength(1);
+    expect(out.match(/data-change=/g)).toHaveLength(2);
+  });
+
+  test.each([
+    ["change が無い", flowOf(), []],
+    ["矢印だけ add", flowOf({ edges: [{ text: "e", change: "add" }] }), ["add"]],
+    ["枝だけ remove", flowOf({ side: { at: 0, label: "l", edge: "e", change: "remove" } }), ["remove"]],
+    ["箱に add と remove", flowOf({ nodes: [{ label: "a", change: "add" }, { label: "b", change: "remove" }] }), ["add", "remove"]],
+    ["矢印だけ modify", flowOf({ edges: [{ text: "e", change: "modify" }] }), ["modify"]],
+  ])("凡例: %s", (_name, block, expected) => {
+    expect([...html(block).matchAll(/data-legend="(\w+)"/g)].map((m) => m[1])).toEqual(expected);
+  });
+});
+
+describe("節の参照", () => {
+  /** id a の節（見出し「前提」）と、参照を書く節の2つ */
+  const docWith = (block: unknown, extra: Record<string, unknown> = {}) => ({
+    title: "題",
+    lead: "結論",
+    sections: [
+      { id: "a", head: "前提", blocks: [{ type: "qa", items: [{ q: "q", a: "a" }] }] },
+      { head: "見出し", blocks: [block], ...extra },
+    ],
+  });
+  const link = '<a href="#a" data-ref="a">前提</a>';
+  const R = "[[#a]]";
+  const qa = { type: "qa", items: [{ q: "q", a: "a" }] };
+
+  test.each([
+    ["lead", { ...docWith(qa), lead: R }],
+    ["meta の値", { ...docWith(qa), meta: { 読み手: R } }],
+    ["文書の src", { ...docWith(qa), src: R }],
+    ["節の src", docWith(qa, { src: R })],
+    ["table の欄", docWith({ type: "table", cols: ["c"], rows: [[R]] })],
+    ["status の note", docWith({ type: "table", cols: ["c"], rows: [["済"]], status: { col: "c", words: [{ word: "済", note: R }] } })],
+    ["cards の欄", docWith({ type: "cards", items: [{ title: "t", fields: { 欄: R } }] })],
+    ["cards の配列の要素", docWith({ type: "cards", items: [{ title: "t", fields: { 欄: ["x", R] } }] })],
+    ["cards の {text}", docWith({ type: "cards", marks: ["必ず"], items: [{ title: "t", fields: { 欄: { text: R, mark: "必ず" } } }] })],
+    ["cards の題", docWith({ type: "cards", items: [{ title: R, fields: { 欄: "v" } }] })],
+    ["checklist の label", docWith({ type: "checklist", items: [{ label: R, text: "t" }] })],
+    ["checklist の text", docWith({ type: "checklist", items: [{ label: "l", text: R }] })],
+    ["qa の q", docWith({ type: "qa", items: [{ q: R, a: "a" }] })],
+    ["qa の a", docWith({ type: "qa", items: [{ q: "q", a: R }] })],
+    [
+      "versus の point",
+      docWith({ type: "versus", axis: { from: "2027-01-01", to: "2027-01-31" }, items: [R, "p"].map((point) => ({ title: "案", point, rows: [{ label: "行", ticks: ["2027-01-02"] }] })) }),
+    ],
+  ])("%s の参照は見出しを題にしたリンクになる", (_name, input) => {
+    expect(renderHtml(docOf(input))).toContain(link);
+  });
+
+  test("参照、code、リンクが1つの文に混ざっても、それぞれ出る", () => {
+    const out = renderHtml(docOf(docWith({ type: "qa", items: [{ q: `${R}と\`x\`と[外](https://e.example)と${R}`, a: "a" }] })));
+    expect(out).toContain(`${link}と<code>x</code>と<a href="https://e.example">外</a>と${link}`);
+  });
+
+  test("code の中の参照は文字のまま", () => {
+    expect(renderHtml(docOf(docWith({ type: "qa", items: [{ q: "`[[#a]]`", a: "a" }] })))).toContain("<code>[[#a]]</code>");
+  });
+
+  test.each([
+    ["timeline の棒の字", tl([{ label: "行", bars: [{ from: "2027-01-05", text: R }] }])],
+    ["flow の箱の名前", flowOf({ nodes: [{ label: R }, { label: "b" }] })],
+  ])("svg の中の参照（%s）は見出しの文字だけ", (_name, block) => {
+    const out = renderHtml(docOf(docWith(block)));
+    expect(out).toContain(">前提</text>");
+    expect(out).not.toContain('href="#a"');
+  });
+
+  test("参照の題は、見出しの装飾を外し、エスケープする", () => {
+    const input = (head: string) => ({ ...docWith(qa), sections: [{ id: "a", head, blocks: [qa] }, { head: "二", blocks: [qa], src: R }] });
+    const out = renderHtml(docOf(input("`api` を[直す](https://e.example)")));
+    expect(out).toContain('<a href="#a" data-ref="a">api を直す</a>');
+    expect(renderHtml(docOf(input("<b>&")))).toContain('<a href="#a" data-ref="a">&lt;b&gt;&amp;</a>');
+  });
+
+  // 自動の id は節の位置で決まり、前に節を足すと別の節を指すので、参照させない
+  test("id を省いた節の自動の id への参照は止まる", () => {
+    const errors = errorsOf({ title: "題", lead: "結", sections: [{ id: "a", head: "一", blocks: [qa], src: "[[#s2]]" }, { head: "二", blocks: [qa] }] });
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain("id を書く");
+  });
+
+  test("知らない id は、書いた場所と id を出して止まる", () => {
+    const errors = errorsOf(docWith({ type: "qa", items: [{ q: "[[#nope]]", a: "a" }] }));
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toStartWith("sections[1]「見出し」.blocks[0](qa).items[0].q");
+    expect(errors[0]).toContain("nope");
+    expect(errorsOf({ ...docWith(qa), lead: "[[#nope]]" })[0]).toStartWith("lead");
+    expect(errorsOf({ ...docWith(qa, { src: "[[#x]]" }), src: "[[#y]]" })).toHaveLength(2);
+  });
+
+  test.each([
+    ["節の見出し", { title: "題", lead: "結", sections: [{ id: "a", head: "一", blocks: [qa] }, { head: `${R}を見る`, blocks: [qa] }] }],
+    ["文書の題", { ...docWith(qa), title: R }],
+  ])("%s には参照を書けない", (_name, input) => {
+    expect(errorsOf(input)).toHaveLength(1);
+  });
+
+  test("参照のある文が字数で止まると、見出しの字で数えたと添える", () => {
+    const input = { title: "題", lead: "結", sections: [{ id: "a", head: full(10, "前"), blocks: [qa] }, { head: "二", blocks: [{ type: "qa", items: [{ q: `${R}${full(27)}`, a: "a" }] }] }] };
+    expect(errorsOf(input)[0]).toContain("節の参照は見出しの字で数える");
+  });
+
+  test.each([
+    ["見出し10字と26字で36字", 26, true],
+    ["見出し10字と27字で37字", 27, false],
+  ])("字数は参照を見出しに置き換えて数える: %s", (_name, n, ok) => {
+    const input = { title: "題", lead: "結", sections: [{ id: "a", head: full(10, "前"), blocks: [qa] }, { head: "二", blocks: [{ type: "qa", items: [{ q: `${R}${full(n)}`, a: "a" }] }] }] };
+    expect(parseDoc(input).ok).toBe(ok);
   });
 });
