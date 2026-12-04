@@ -48,11 +48,11 @@ pomesakaのサブスクリプションの週の枠は、使い切らずに余っ
 5. **使っていないスキル、まとめた方がいいスキルを探す**: `bun ~/.claude/skills/curate-docs/usage.ts --days 60 --exclude-session <このセッションのID>`で数える。IDは、`claude-deck list`で自分の行（`id`が環境変数`CLAUDE_DECK_SESSION_ID`の行）の`claude_session_id`にある。0回のものを消す候補にする前の確かめ方は、`curate-docs`の本文にある
 6. **話題の道具や手法を試す**: 残りの予算で、`research`のエージェントに、Claude Codeとエージェントの開発でいま話題になっている道具や手法を調べさせ、`~/github.com/pomesaka/sandbox`で試す
 
-段の中で見つけた直しは、pomesakaに聞かずに決めてよい。ただし、消す、作りの向きを変えるような、後から戻しにくい直しは入れず、`add_question`で保留に残して先へ進む。pomesakaは席を外しているので、`AskUserQuestion`で止まると予算が使われずに終わる。
+段の中で見つけた直しは、pomesakaに聞かずに決めてよい。直しの案は`~/.claude/docs/agent-environment.md`の「仕組みを考える」段で比べて選ぶ。ただし、消す、作りの向きを変えるような、後から戻しにくい直しは入れず、`add_question`で保留に残して先へ進む。pomesakaは席を外しているので、`AskUserQuestion`で止まると予算が使われずに終わる。
 
 ## 実装は別のセッションに頼む
 
-直しの実装は、このセッションで書かず、`claude-deck new --prompt -`で新しいセッションを立てて頼む。依頼の文には、目的、対象のファイル、守る決まり（`~/.claude/CLAUDE.md`の手順）、「結果はSendMessageで返す。jj commitまでして、pushはしない」を書く。立てたら`follow_session`で相手の保留をこちらのpaneに並べる。`claude -p`は使わない。claude-deckの一覧に出ず、pomesakaが後から追えないためだ。
+直しの実装は、このセッションで書かず、`claude-deck new --prompt -`で新しいセッションを立てて頼む。依頼の文には、目的、選んだ案と選ばなかった案、対象のファイル、守る決まり（`~/.claude/CLAUDE.md`の手順）、「結果はSendMessageで返す。jj commitまでして、pushはしない」を書く。立てたら`follow_session`で相手の保留をこちらのpaneに並べる。`claude -p`は使わない。claude-deckの一覧に出ず、pomesakaが後から追えないためだ。
 
 報告が届いたら、相手のコミットを`jj diff -r <change id>`で読む。ワークスペースは同じリポジトリなので、相手のコミットはここからも見える。よければ`jj rebase -r <change id> -d @-`でこのセッションの作業コピーの下に移し、入れたchange idを報告に書く。入れなかったものは理由を書く。pushとmainへの移動はpomesakaに任せる。報告を受けた後は`claude-deck list`の`hints`を見て、`context_full`なら`claude-deck clear`してから次を頼む。終わった相手は`unfollow_session`で外す。閉じるのはpomesakaに任せる。
 

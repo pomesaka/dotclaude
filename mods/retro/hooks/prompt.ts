@@ -110,7 +110,7 @@ ${JSON.stringify(promoted.map(one => ({ title: one.title, detail: one.detail, co
 
 ~/.claude/skills/re/SKILL.md を読み、Step 2 から Step 4 に従って書く。Step 1 は済んでいるので、上の発見だけを扱う。
 - 書く前に、同じ話題の項目が既にあるかを、書き先のファイルだけでなく ~/.claude/CLAUDE.md、~/.claude/docs/、~/.claude/skills/、${cwd} の CLAUDE.md と docs/ から rg で探す。あれば新しく足さない。書いてあったのにくり返し起きたのは、文が伝わっていないからなので、その項目の文を直す。直すときは、文を足して長くするより、言い方を変えて同じ長さに収める
-- wasWrittenBefore が true の発見は、前に文書にしたのにまた起きている。文を直す前に、~/.claude/docs/shared-agent-policy.md の「判断の原則」の順（型と構造、テスト、lint、hook、スクリプト）で止められるかを確かめる。止められて、作るのが数ファイルで済むなら、文を直す代わりに作り、その間違いをもう一度入れて検査が落ちることを確かめる。大きくなるなら文を直し、作る案を報告に 1 行書く
+- wasWrittenBefore が true の発見は、前に文書にしたのにまた起きている。文を直す前に、~/.claude/docs/agent-environment.md の「仕組みを考える」段で、消して直らないか、止める仕組みを作れないかを考える。作るのが数ファイルで済むなら、文を直す代わりに作り、その間違いをもう一度入れて検査が落ちることを確かめる。大きくなるなら文を直し、作る案を報告に 1 行書く
 - 既に書いてある内容と同じで、直すことも無い発見は書かない
 - ~/.claude の下のファイルは、実体のパス ~/github.com/pomesaka/dotclaude/ の下を編集する
 - 文は ~/.claude/docs/japanese-writing.md の規則で書く
