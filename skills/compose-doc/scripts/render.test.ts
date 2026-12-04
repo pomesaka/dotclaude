@@ -276,6 +276,48 @@ describe("同じ行の棒の重なり", () => {
   });
 });
 
+describe("今日の線と同じ日の印", () => {
+  const svgOf = (row: Record<string, unknown>, today?: string) =>
+    renderHtml(docOf(withBlock(tl([{ label: "行", ...row }], today === undefined ? {} : { today }))));
+  /** 今日の線の線分の [y1, y2] */
+  const todaySegments = (out: string) =>
+    [...out.matchAll(/<line x1="[\d.]+" y1="([\d.]+)" x2="[\d.]+" y2="([\d.]+)" class="today"\/>/g)].map((m) => [Number(m[1]), Number(m[2])]);
+  const covered = (out: string, y1: number, y2: number) => todaySegments(out).some(([a = 0, b = 0]) => a < y2 && y1 < b);
+  const tickY = (out: string) => {
+    const m = /<line x1="[\d.]+" y1="([\d.]+)" x2="[\d.]+" y2="([\d.]+)" class="tick"\/>/.exec(out);
+    return [Number(m?.[1]), Number(m?.[2])] as const;
+  };
+  const markY = (out: string) => {
+    const m = /<path d="M[\d.]+,([\d.]+) l7,7 l-7,7 l-7,-7 z" class="mk/.exec(out);
+    return [Number(m?.[1]), Number(m?.[1]) + 14] as const;
+  };
+
+  test("今日の線は、同じ日の tick を通らない", () => {
+    const out = svgOf({ ticks: ["2027-01-10"] }, "2027-01-10");
+    expect(todaySegments(out).length).toBeGreaterThan(0);
+    expect(covered(out, ...tickY(out))).toBe(false);
+  });
+
+  test.each([
+    ["mark", false],
+    ["bad の mark", true],
+  ])("今日の線は、同じ日の %s の菱形を通らない", (_name, bad) => {
+    const out = svgOf({ marks: [{ at: "2027-01-10", text: "印", bad }] }, "2027-01-10");
+    expect(todaySegments(out).length).toBeGreaterThan(0);
+    expect(covered(out, ...markY(out))).toBe(false);
+  });
+
+  // 違う日の印は、今日の線の有無で描き方が変わらない
+  test.each([
+    ["前日の tick", { ticks: ["2027-01-09"] }, /<line [^>]*class="tick"\/>/g],
+    ["翌日の tick", { ticks: ["2027-01-11"] }, /<line [^>]*class="tick"\/>/g],
+    ["前日の mark", { marks: [{ at: "2027-01-09", text: "印" }] }, /<path [^>]*class="mk[^"]*"\/>/g],
+    ["翌日の mark", { marks: [{ at: "2027-01-11", text: "印" }] }, /<path [^>]*class="mk[^"]*"\/>/g],
+  ])("%s は、今日の線があっても同じに描く", (_name, row, pattern) => {
+    expect(svgOf(row, "2027-01-10").match(pattern)).toEqual(svgOf(row).match(pattern));
+  });
+});
+
 describe("versus", () => {
   const item = (pick: boolean, from = "2027-01-05") => ({ title: "案", point: "点", pick, rows: [{ label: "行", bars: [{ from, text: "棒" }] }] });
   const vs = (items: unknown[]) => withBlock({ type: "versus", axis: { from: "2027-01-01", to: "2027-01-31" }, items });

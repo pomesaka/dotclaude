@@ -133,7 +133,7 @@ type Ink = { x1: number; x2: number; y1: number; y2: number };
 /** 文字の箱。baseline から上に0.9、下に0.25 */
 const inkAt = (x: number, baseline: number, w: number, px: number): Ink => ({ x1: x, x2: x + w, y1: baseline - px * 0.9, y2: baseline + px * 0.25 });
 
-/** 縦の線を、文字の箱をよけて切った線分にする。
+/** 縦の線を、文字の箱と印をよけて切った線分にする。
  *  WHY: 目盛りや今日の線が文字の上を通ると読みにくく、check-layout も「文字が線と重なる」と出す */
 function verticalLine(x: number, y1: number, y2: number, inks: Ink[], cls: string): string {
   const cuts = inks
@@ -164,6 +164,8 @@ function timeline(t: TextRender, axis: Axis, rows: TimelineRow[], label: string)
   const x = (d: number) => LW + ((d - axis.from) / span) * inner;
   const dayW = inner / span;
   const inks: Ink[] = [];
+  // 縦の線がよける印（tick と菱形）。今日の線と同じ日の印が、線と重なって見えなくなるため
+  const shapes: Ink[] = [];
   const fg: string[] = [];
   const text = (tx: number, baseline: number, s: string, cls: string, px = FS, anchor: "start" | "end" = "start") => {
     const w = inkWidth(t.shown(s), px);
@@ -182,6 +184,7 @@ function timeline(t: TextRender, axis: Axis, rows: TimelineRow[], label: string)
     for (const tick of r.ticks) {
       const tx = x(tick);
       fg.push(`<line x1="${tx.toFixed(1)}" y1="${barY + 25}" x2="${tx.toFixed(1)}" y2="${barY + 31}" class="tick"/>`);
+      shapes.push({ x1: tx - 1, x2: tx + 1, y1: barY + 25, y2: barY + 31 });
     }
     for (const bar of r.bars) {
       const x1 = x(bar.from);
@@ -213,6 +216,7 @@ function timeline(t: TextRender, axis: Axis, rows: TimelineRow[], label: string)
       const mx = x(m.at);
       const cy = y + 11;
       fg.push(`<path d="M${mx.toFixed(1)},${cy - 7} l7,7 l-7,7 l-7,-7 z" class="mk${m.bad ? " bad" : ""}"/>`);
+      shapes.push({ x1: mx - 7, x2: mx + 7, y1: cy - 7, y2: cy + 7 });
       const w = inkWidth(t.shown(m.text), FS);
       if (mx + 11 + w <= W - 2) text(mx + 11, cy + 5, m.text, `mt${m.bad ? " bad" : ""}`);
       else text(mx - 11, cy + 5, m.text, `mt${m.bad ? " bad" : ""}`, FS, "end");
@@ -246,8 +250,9 @@ function timeline(t: TextRender, axis: Axis, rows: TimelineRow[], label: string)
     else text(todayX - 4, h - 7, "今日", "todayt", FS, "end");
   }
   // 線は文字の位置が決まってから引き、文字の後ろに描く
-  const back = grid.map((gx) => verticalLine(gx, 22, h, inks, "grid"));
-  if (todayX !== undefined) back.push(verticalLine(todayX, 22, h, inks, "today"));
+  const avoid = [...inks, ...shapes];
+  const back = grid.map((gx) => verticalLine(gx, 22, h, avoid, "grid"));
+  if (todayX !== undefined) back.push(verticalLine(todayX, 22, h, avoid, "today"));
   return `<svg viewBox="0 0 ${W} ${h}" role="img" aria-label="${t.plain(label)}">${back.join("")}${fg.join("")}</svg>`;
 }
 
