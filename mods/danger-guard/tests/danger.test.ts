@@ -111,7 +111,21 @@ const DENIED: { name: string; command: string; why: string }[] = [
   { name: 'ホームの直下のファイルを消す', command: 'rm ~/.zshrc', why: 'delete a file at the top of your home (/Users/p/.zshrc)' },
   { name: 'ホームの直下のファイルを glob で消す', command: 'rm -f ~/*', why: 'delete a file at the top of your home' },
   { name: '鍵を消す', command: 'rm ~/.ssh/id_ed25519', why: 'delete credentials (/Users/p/.ssh/id_ed25519)' },
-  { name: 'ホームの直下のファイルを上書きする', command: 'echo "x" > ~/.zshrc', why: 'the redirect would overwrite a file at the top of your home (/Users/p/.zshrc)' },
+  { name: 'ホームの直下のファイルを上書きする', command: 'echo "x" > ~/.zshrc', why: 'it would overwrite a file at the top of your home (/Users/p/.zshrc)' },
+  { name: '鍵の置き場の中のファイルを上書きする', command: 'printf x > ~/.ssh/config', why: 'it would overwrite credentials (/Users/p/.ssh/config)' },
+  { name: 'tee でホームの直下のファイルを上書きする', command: 'echo x | tee ~/.gitconfig', why: 'it would overwrite a file at the top of your home (/Users/p/.gitconfig)' },
+  { name: 'tee で鍵を上書きする', command: 'echo x | tee ~/.aws/credentials', why: 'it would overwrite credentials (/Users/p/.aws/credentials)' },
+  { name: 'tee の 2 つめの書き込み先も読む', command: 'echo x | tee out.txt ~/.bashrc', why: 'it would overwrite a file at the top of your home (/Users/p/.bashrc)' },
+  { name: '鍵の置き場へ cp する', command: 'cp x ~/.ssh/', why: 'it would replace credentials (/Users/p/.ssh/x)' },
+  { name: '末尾が / の行き先は、ディレクトリとして中の道筋で決める', command: 'mv report.pdf ~/', why: 'it would replace a file at the top of your home (/Users/p/report.pdf)' },
+  { name: '鍵を cp で上書きする', command: 'cp creds ~/.aws/credentials', why: 'it would replace credentials (/Users/p/.aws/credentials)' },
+  { name: '名前の読めない移す元でも、鍵の置き場の中に書く', command: 'cp "$F" ~/.ssh/', why: 'it would replace credentials (/Users/p/.ssh/x)' },
+  { name: 'ln -n は、行き先のリンクそのものを置き換える', command: 'ln -sfn x ~/.vim', why: 'it would replace a file at the top of your home (/Users/p/.vim)' },
+  { name: 'rsync の行き先の後ろの 2>/dev/null', command: 'rsync -a --delete empty/ ~/ 2>/dev/null', why: 'rsync --delete would remove whatever the source lacks from your home directory' },
+  { name: '鍵を ln で置き換える', command: 'ln -s a ~/.ssh/config', why: 'it would replace credentials (/Users/p/.ssh/config)' },
+  { name: 'デバイスへの追記', command: 'cat img >> /dev/disk2', why: 'writes straight to a device (/dev/disk2)' },
+  { name: 'tee でデバイスに書く', command: 'cat img | tee /dev/rdisk3', why: 'writes straight to a device (/dev/rdisk3)' },
+  { name: 'cp でデバイスに書く', command: 'cp image.iso /dev/disk2', why: 'writes straight to a device (/dev/disk2)' },
   { name: '広い場所を移す', command: 'mv ~/Documents /tmp/x', why: 'move a top-level entry of your home (/Users/p/Documents) away' },
   { name: 'rsync で、広い場所から余分を消す', command: 'rsync -a --delete empty/ ~/', why: 'rsync --delete would remove whatever the source lacks from your home directory' },
   { name: 'find でホームの下を消す', command: 'find ~ -name "*.log" -delete', why: 'find would delete files under your home directory' },
@@ -202,10 +216,23 @@ const ALLOWED: { name: string; command: string }[] = [
   { name: '作業ディレクトリの中の権限', command: 'chmod -R u+w dist' },
   { name: '再帰でない権限の変更', command: 'chmod +x ~/bin' },
   { name: '作業ディレクトリの中の移動', command: 'mv a.txt src/b.txt' },
-  { name: '広い場所へ移すだけ', command: 'mv report.pdf ~/Desktop' },
   { name: '作業ディレクトリの中の rsync', command: 'rsync -a --delete src/ dist/' },
   { name: 'ほかのマシンへの rsync', command: 'rsync -a --delete dist/ host:/srv/app/' },
   { name: 'ホームの直下のファイルへの追記', command: 'echo "x" >> ~/.zshrc' },
+  { name: 'tee の < の後ろは、読む先', command: 'tee out.txt < ~/.zshrc' },
+  { name: 'tee の <、続けて書いた読む先', command: 'tee out.txt <~/.zshrc' },
+  { name: 'tee -a での追記', command: 'echo x | tee -a ~/.zshrc' },
+  { name: 'tee --append での追記', command: 'echo x | tee --append ~/.bashrc' },
+  { name: 'ホームの 2 段めへの tee', command: 'echo x | tee ~/Downloads/x.txt' },
+  { name: '作業ディレクトリの中への tee', command: 'echo x | tee out.txt 2>/dev/null' },
+  { name: '作業ディレクトリの中への cp', command: 'cp a.txt out.txt' },
+  { name: 'ホームの 2 段めへの cp', command: 'cp a.txt ~/Downloads/x.txt' },
+  { name: '大事なファイルを読むだけの cp', command: 'cp ~/.zshrc /tmp/y' },
+  { name: '変数の入った行き先', command: 'cp x "$D"' },
+  { name: 'tee で標準エラーに書く', command: 'echo x | tee /dev/stderr' },
+  { name: '開いたファイルへの追記', command: 'echo x >> /dev/fd/3' },
+  { name: 'cp で標準出力に書く', command: 'cp a.txt /dev/stdout' },
+  { name: '端末に書く', command: 'echo x > /dev/tty' },
   { name: '作業ディレクトリの中への上書き', command: 'echo "x" > out.txt 2>&1' },
   { name: 'ファイルへ書く dd', command: 'dd if=/dev/zero of=./blank.img bs=1m count=10' },
   { name: '捨てる先へのリダイレクト', command: 'ls > /dev/null 2>&1' },
@@ -265,6 +292,13 @@ for (const one of MATCHES) {
   })
 }
 
+// 行き先の上書きの理由
+const replace = (reason: string): string => `danger-guard blocked this command: it would replace ${reason}. Edit the file instead. ${ASK}`
+// 行き先のファイルそのものが大事なら、ディレクトリでないときに止める。行き先の中に書くファイルが大事なら、ディレクトリのときに止める
+const intoZshrc: Danger[] = [{ kind: 'directories', paths: [{ path: '/Users/p/.zshrc', blocksWhen: 'other', why: replace('a file at the top of your home (/Users/p/.zshrc)') }] }]
+const intoDesktop: Danger[] = [{ kind: 'directories', paths: [{ path: '/Users/p/Desktop', blocksWhen: 'other', why: replace('a file at the top of your home (/Users/p/Desktop)') }] }]
+const intoHome = (name: string): Danger[] => [{ kind: 'directories', paths: [{ path: '/Users/p', blocksWhen: 'directory', why: replace(`a file at the top of your home (/Users/p/${name})`) }] }]
+
 // 実行する前に、相手を調べてから決める呼び出し
 const CHECKED: { name: string; command: string; dangers: Danger[] }[] = [
   { name: '名前を指定して tmux のセッションを閉じる', command: 'tmux kill-session -t bandcheck', dangers: [{ kind: 'tmux', socket: [], target: 'bandcheck' }] },
@@ -280,7 +314,7 @@ const CHECKED: { name: string; command: string; dangers: Danger[] }[] = [
     dangers: [
       {
         kind: 'directories',
-        paths: [{ path: '/Users/p/Downloads/foo.pdf', why: `danger-guard blocked this command: it would move a second-level directory of your home (/Users/p/Downloads/foo.pdf) away. ${ASK}` }],
+        paths: [{ path: '/Users/p/Downloads/foo.pdf', blocksWhen: 'directory', why: `danger-guard blocked this command: it would move a second-level directory of your home (/Users/p/Downloads/foo.pdf) away. ${ASK}` }],
       },
     ],
   },
@@ -291,18 +325,62 @@ const CHECKED: { name: string; command: string; dangers: Danger[] }[] = [
       {
         kind: 'directories',
         paths: [
-          { path: '/Users/p/Downloads/a.pdf', why: `danger-guard blocked this command: it would move a second-level directory of your home (/Users/p/Downloads/a.pdf) away. ${ASK}` },
-          { path: '/Users/p/.claude/projects', why: `danger-guard blocked this command: it would move a second-level directory of your home (/Users/p/.claude/projects) away. ${ASK}` },
+          { path: '/Users/p/Downloads/a.pdf', blocksWhen: 'directory', why: `danger-guard blocked this command: it would move a second-level directory of your home (/Users/p/Downloads/a.pdf) away. ${ASK}` },
+          { path: '/Users/p/.claude/projects', blocksWhen: 'directory', why: `danger-guard blocked this command: it would move a second-level directory of your home (/Users/p/.claude/projects) away. ${ASK}` },
         ],
       },
     ],
   },
+  { name: 'ホームの直下のファイルへ移す', command: 'mv x ~/.zshrc', dangers: intoZshrc },
+  { name: 'ホームの直下のファイルを ln で置き換える', command: 'ln -sf dotfiles/.zshrc ~/.zshrc', dangers: intoZshrc },
+  { name: 'ホームの直下のディレクトリへ移す', command: 'mv report.pdf ~/Desktop', dangers: intoDesktop },
+  { name: 'ホームへ cp すると、中の同じ名前のファイルを上書きする', command: 'cp .zshrc ~', dangers: intoHome('.zshrc') },
+  { name: 'ホームへ移すと、名前によらずホームの直下のファイルになる', command: 'mv report.pdf ~', dangers: intoHome('report.pdf') },
+  { name: '移す元が 2 つでも、調べるのは行き先 1 つ', command: 'cp a .zshrc ~', dangers: intoHome('a') },
+  { name: '2>/dev/null を行き先と読まない', command: 'mv report.pdf ~/Desktop 2>/dev/null', dangers: intoDesktop },
+  { name: '名前の読めない移す元でも、ホームへの cp は調べる', command: 'cp "$F" ~', dangers: intoHome('x') },
+  { name: '2>/dev/null を行き先と読まない、ホームへの cp', command: 'cp .zshrc ~ 2>/dev/null', dangers: intoHome('.zshrc') },
 ]
 
 for (const one of CHECKED) {
   test(`調べる: ${one.name}`, async () => {
     expect(dangersOf(one.command, PLACE)).toEqual(one.dangers)
   })
+}
+
+// ファイルを書く書き方。どれで書いても同じ先なら、同じ結果にする。
+// 結果は、調べずに止める（deny）、ディレクトリかを調べる（check）、何もしない（pass）
+type Verdict = 'deny' | 'check' | 'pass'
+const verdictOf = (dangers: Danger[]): Verdict => {
+  if (dangers.length === 0) return 'pass'
+  return dangers.some(danger => danger.kind === 'deny') ? 'deny' : 'check'
+}
+// isReplace は、行き先がディレクトリならその中に書く書き方（cp、mv、ln）
+const WRITES: { form: string; isReplace: boolean }[] = [
+  { form: 'echo x >', isReplace: false },
+  { form: 'echo x | tee', isReplace: false },
+  { form: 'cp a.txt', isReplace: true },
+  { form: 'mv a.txt', isReplace: true },
+  { form: 'ln -sf a.txt', isReplace: true },
+]
+// ホームの直下は、cp、mv、ln ではディレクトリかを調べる（~/Desktop へ移すのは通す）。鍵の置き場の中は、中に書いても大事なので調べずに止める
+const WRITTEN_TO: { target: string; toFile: Verdict; toReplace: Verdict }[] = [
+  { target: '~/.zshrc', toFile: 'deny', toReplace: 'check' },
+  { target: '~/.bashrc', toFile: 'deny', toReplace: 'check' },
+  { target: '~/.gitconfig', toFile: 'deny', toReplace: 'check' },
+  { target: '~/.ssh/config', toFile: 'deny', toReplace: 'deny' },
+  { target: '~/.aws/credentials', toFile: 'deny', toReplace: 'deny' },
+  { target: '~/Downloads/x.txt', toFile: 'pass', toReplace: 'pass' },
+  { target: 'out.txt', toFile: 'pass', toReplace: 'pass' },
+]
+for (const { form, isReplace } of WRITES) {
+  for (const { target, toFile, toReplace } of WRITTEN_TO) {
+    for (const suffix of ['', ' 2>/dev/null']) {
+      test(`書き方によらず同じ: ${form} ${target}${suffix}`, async () => {
+        expect(verdictOf(dangersOf(`${form} ${target}${suffix}`, PLACE))).toBe(isReplace ? toReplace : toFile)
+      })
+    }
+  }
 }
 
 const PROTECTED: { name: string; commandLine: string; isProtected: boolean }[] = [

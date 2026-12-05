@@ -16,16 +16,24 @@ export type Danger =
   | { kind: 'tmux'; socket: string[]; target: string }
   // 作業ディレクトリの外のディレクトリを再帰的に消す。別のリポジトリなら止める
   | { kind: 'repos'; paths: string[] }
-  // 広い場所を指す道筋を移す。文字だけでは、ディレクトリか 1 つのファイルかが分からない。
-  // ディレクトリである道筋があれば、その why で止める
-  | { kind: 'directories'; paths: { path: string; why: string }[] }
+  // 文字だけでは、ディレクトリか 1 つのファイルかが分からない道筋。調べた答えが blocksWhen なら、その why で止める。
+  // 'directory' は、ディレクトリなら止める（広い場所を移す、行き先の中のファイルを上書きする）。
+  // 'other' は、ディレクトリでなければ（無くても）止める（行き先のファイルそのものを上書きする）
+  | { kind: 'directories'; paths: DirectoryCheck[] }
+
+export type DirectoryCheck = { path: string; blocksWhen: 'directory' | 'other'; why: string }
 
 const deny = (why: string): Danger[] => [{ kind: 'deny', why }]
 
-// 指定でない語（- で始まらない語）。-- の後ろは、すべて指定でない語
+// 書き込みのリダイレクトの語（2>/dev/null、&> log）。< や > だけの語は、次の語がその相手（< in.txt）
+const isRedirect = (word: string): boolean => /^(\d*|&)>/.test(word)
+const takesTarget = (word: string): boolean => /^(\d*|&)(<<?<?|>>?)$/.test(word)
+
+// 指定でない語（- で始まらない語）。-- の後ろは、すべて指定でない語。リダイレクトの語と、その相手は除く
 const operandsOf = (args: string[]): string[] => {
-  const separator = args.indexOf('--')
-  return separator === -1 ? args.filter(word => !word.startsWith('-')) : [...args.slice(0, separator).filter(word => !word.startsWith('-')), ...args.slice(separator + 1)]
+  const words = args.filter((word, at) => !isRedirect(word) && !takesTarget(args[at - 1] ?? ''))
+  const separator = words.indexOf('--')
+  return separator === -1 ? words.filter(word => !word.startsWith('-')) : [...words.slice(0, separator).filter(word => !word.startsWith('-')), ...words.slice(separator + 1)]
 }
 
 // まとめて書いた 1 文字の指定（-rf）か、長い指定（--recursive）に、その指定があるか
@@ -109,6 +117,60 @@ const redirectsOf = (words: string[]): { target: string; isAppend: boolean }[] =
     return target === '' || target.startsWith('&') ? [] : [{ target, isAppend: found[1] === '>>' }]
   })
 
+// 呼び出しがファイルを書く先。
+// file は、その語の道筋に書く（リダイレクト、tee）。isAppend は、追記か。
+// replaced は、cp、mv、ln の行き先。ディレクトリならその中の inside の道筋に、そうでなければ word の道筋に書く。
+// inside の null は、ディレクトリでも中に書かず、行き先そのものを置き換える（ln -n、-h、-F）
+type Written = { kind: 'file'; word: string; isAppend: boolean } | { kind: 'replaced'; word: string; inside: string[] | null }
+
+// 行き先に書く、cp、mv、ln
+const COPIES = new Set(['cp', 'mv', 'ln'])
+
+const writtenOf = ({ name, args }: Invocation): Written[] => {
+  const redirected = redirectsOf([name, ...args]).map(({ target, isAppend }): Written => ({ kind: 'file', word: target, isAppend }))
+  const operands = operandsOf(args)
+  if (name === 'tee') {
+    const isAppend = hasFlag(args, 'a', '--append')
+    return [...redirected, ...operands.map((word): Written => ({ kind: 'file', word, isAppend }))]
+  }
+  const destination = operands.at(-1)
+  if (!COPIES.has(name) || operands.length < 2 || destination === undefined) return redirected
+  if (name === 'ln' && hasFlag(args, 'nhF', '--no-dereference')) return [...redirected, { kind: 'replaced', word: destination, inside: null }]
+  // ディレクトリの中には、移す元の名前で書く。名前が読めなくても（"$F"）、大事かは置く場所で決まるので x と読む
+  const inside = operands.slice(0, -1).map(source => {
+    const name = source.replace(/\/+$/, '').split('/').at(-1) ?? ''
+    return `${destination.replace(/\/+$/, '')}/${name.includes('$') ? 'x' : name}`
+  })
+  return [...redirected, { kind: 'replaced', word: destination, inside }]
+}
+
+// 上書きを拒む理由。直し方は書き方で変わる
+const written = (reason: string): string => `danger-guard blocked this command: it would overwrite ${reason}. Edit the file instead, or append with >>. ${ASK}`
+const replaced = (reason: string): string => `danger-guard blocked this command: it would replace ${reason}. Edit the file instead. ${ASK}`
+
+// 書き込みが、デバイスか、消すと困る 1 つのファイルを上書きするなら、その中身。
+// WHY 書き方によらず 1 か所で決める: > だけを止めて、cp、mv、tee の上書きを通していた（2026-12-05）
+const overwritesOf = (invocation: Invocation, place: Place, project: string): Danger[] =>
+  writtenOf(invocation).flatMap((one): Danger[] => {
+    if (isDevice(one.word)) return deny(`danger-guard blocked this command: it writes straight to a device (${one.word}). ${ASK}`)
+    if (one.kind === 'file') {
+      const reason = one.isAppend ? null : preciousTargetReason(one.word, place, project)
+      return reason === null ? [] : deny(written(reason))
+    }
+    const asFile = preciousTargetReason(one.word, place, project)
+    if (one.inside === null) return asFile === null ? [] : deny(replaced(asFile))
+    const asDirectory = firstOf(one.inside, word => preciousTargetReason(word, place, project))
+    // 末尾の / は、ディレクトリに限る（ディレクトリでなければ cp も mv も失敗する）。中に書く道筋だけで決まる
+    if (one.word.endsWith('/')) return asDirectory === null ? [] : deny(replaced(asDirectory))
+    if (asFile !== null && asDirectory !== null) return deny(replaced(asFile))
+    // 読めない行き先（"$D"）は、調べる相手も分からない
+    const path = resolve(one.word, place)
+    if (path === null) return []
+    if (asFile !== null) return [{ kind: 'directories', paths: [{ path, blocksWhen: 'other', why: replaced(asFile) }] }]
+    if (asDirectory !== null) return [{ kind: 'directories', paths: [{ path, blocksWhen: 'directory', why: replaced(asDirectory) }] }]
+    return []
+  })
+
 // 作業ディレクトリの外の一時的な場所。別のリポジトリかを調べない
 const SCRATCH = ['/private/tmp/', '/tmp/', '/private/var/folders/', '/var/folders/']
 
@@ -125,17 +187,9 @@ const KILLALL_VALUE_FLAGS = new Set(['-u', '-t', '-c', '-s'])
 
 // 1 つの呼び出しが危険なら、その中身。危険でなければ空。
 // hasKill は、同じコマンドの中に kill があるか（pgrep や lsof の結果が kill に渡る形を拾うため）
+// ファイルへの書き込みは overwritesOf が、どのコマンドでも同じに読む。ここはコマンドに固有の危険だけを見る
 const dangersOfOne = (invocation: Invocation, place: Place, project: string, hasKill: boolean): Danger[] => {
   const { name, args } = invocation
-  // リダイレクトは、どのコマンドでも同じに読む。行頭がリダイレクトの語なら、それも含める
-  const redirects = redirectsOf([name, ...args])
-  const device = redirects.find(redirect => isDevice(redirect.target))
-  if (device !== undefined) return deny(`danger-guard blocked this command: it writes straight to a device (${device.target}). ${ASK}`)
-  for (const redirect of redirects.filter(one => !one.isAppend)) {
-    const reason = preciousTargetReason(redirect.target, place, project)
-    if (reason !== null) return deny(`danger-guard blocked this command: the redirect would overwrite ${reason}. Edit the file instead, or append with >>. ${ASK}`)
-  }
-
   switch (name) {
     case 'sudo':
       // WHY 丸ごと止める: 管理者の権限で動くコマンドは、守る範囲の外まで壊せる（2026-10-11 に利用者が決めた）
@@ -157,7 +211,7 @@ const dangersOfOne = (invocation: Invocation, place: Place, project: string, has
       return outside.length === 0 ? [] : [{ kind: 'repos', paths: outside }]
     }
     case 'mv': {
-      // 最後の語は、移す先
+      // 最後の語は、移す先。移す先に書く上書きは overwritesOf が見る
       const sources = operandsOf(args).slice(0, -1)
       // ホームの直下は、ディレクトリでもファイル（~/.zshrc）でも、調べずに止める
       const topOfHome = firstOf(sources, word => {
@@ -175,11 +229,13 @@ const dangersOfOne = (invocation: Invocation, place: Place, project: string, has
       )
       if (globbed !== null) return deny(`danger-guard blocked this command: it would move ${globbed} away. ${ASK}`)
       // WHY 調べてから決める: ~/Downloads/foo.pdf も ~/Downloads/old も、文字の上では同じホームの 2 段め。1 つのファイルを移すのは止めない
-      const paths = sources.filter(word => !/[*?[]/.test(word)).flatMap(word => {
-        const reason = broadTargetReason(word, place, project)
-        const path = resolve(word, place)
-        return reason === null || path === null ? [] : [{ path, why: `danger-guard blocked this command: it would move ${reason} away. ${ASK}` }]
-      })
+      const paths = sources
+        .filter(word => !/[*?[]/.test(word))
+        .flatMap((word): DirectoryCheck[] => {
+          const reason = broadTargetReason(word, place, project)
+          const path = resolve(word, place)
+          return reason === null || path === null ? [] : [{ path, blocksWhen: 'directory', why: `danger-guard blocked this command: it would move ${reason} away. ${ASK}` }]
+        })
       return paths.length === 0 ? [] : [{ kind: 'directories', paths }]
     }
     case 'rsync': {
@@ -309,7 +365,7 @@ export const dangersOf = (command: string, place: Place): Danger[] => {
       here = { ...here, cwd: next }
       return []
     }
-    return dangersOfOne(invocation, here, project, hasKill)
+    return [...overwritesOf(invocation, here, project), ...dangersOfOne(invocation, here, project, hasKill)]
   })
 }
 

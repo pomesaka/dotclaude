@@ -76,6 +76,8 @@ const ALLOWED: { name: string; command: string; given: Given; ran: number }[] = 
   { name: 'だれもつないでいない tmux のセッションを閉じる', command: 'tmux kill-session -t probe', given: { attached: 0 }, ran: 1 },
   { name: '無い tmux のセッションを閉じる', command: 'tmux kill-session -t gone', given: { attached: null }, ran: 1 },
   { name: '作業ディレクトリの外の、リポジトリでないディレクトリを消す', command: 'rm -rf ~/.claude/tmp/explain', given: {}, ran: 2 },
+  { name: '行き先がディレクトリなら、その中へ移す', command: 'mv report.pdf ~/Desktop', given: { directories: ['/Users/p/Desktop'] }, ran: 1 },
+  { name: 'ホームへの cp で、ホームがディレクトリでなければ中に書かない', command: 'cp .zshrc ~', given: {}, ran: 1 },
   { name: '危険でないコマンドでは、何も実行しない', command: 'rm -rf node_modules', given: { matched: APPS }, ran: 0 },
 ]
 
@@ -121,6 +123,10 @@ const DENIED: { name: string; command: string; given: Given; why: string }[] = [
     given: { directories: ['/Users/p/Downloads/b'] },
     why: 'move a second-level directory of your home (/Users/p/Downloads/b) away',
   },
+  { name: '行き先の大事なファイルがディレクトリでない', command: 'mv x ~/.zshrc', given: {}, why: 'it would replace a file at the top of your home (/Users/p/.zshrc)' },
+  { name: 'ホームへ cp すると、中の同じ名前のファイルを上書きする', command: 'cp .zshrc ~', given: { directories: ['/Users/p'] }, why: 'it would replace a file at the top of your home (/Users/p/.zshrc)' },
+  { name: '行き先がディレクトリかを調べ損ねた', command: 'mv x ~/.zshrc', given: { isBroken: true }, why: '/Users/p/.zshrc' },
+  { name: '行き先を調べる test が、0 と 1 以外で終わった', command: 'mv x ~/.zshrc', given: { exitCode: 2 }, why: '/Users/p/.zshrc' },
   { name: 'ディレクトリかを調べ損ねた', command: 'mv ~/Downloads/foo.pdf ~/tmp/', given: { isBroken: true }, why: '/Users/p/Downloads/foo.pdf' },
   { name: 'ディレクトリかを調べる test が、0 と 1 以外で終わった', command: 'mv ~/Downloads/foo.pdf ~/tmp/', given: { exitCode: 2 }, why: '/Users/p/Downloads/foo.pdf' },
 ]
@@ -156,5 +162,14 @@ test('広い場所の再帰的な削除は、何も実行せずに止める', as
   const called = await $.tool.call({ tool: 'Bash', command: 'rm -rf ~/' })
   expect(called.result).toBeUndefined()
   expect(called.deny).toContain('recursively delete your home directory')
+  expect(seen.ran).toEqual([])
+})
+
+test('大事なファイルへの書き込みは、行き先も中の道筋も大事なら、何も実行せずに止める', async ($, on) => {
+  const seen = world(on)
+
+  const called = await $.tool.call({ tool: 'Bash', command: 'cp x ~/.ssh/config' })
+  expect(called.result).toBeUndefined()
+  expect(called.deny).toContain('it would replace credentials (/Users/p/.ssh/config)')
   expect(seen.ran).toEqual([])
 })

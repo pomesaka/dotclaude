@@ -22,6 +22,9 @@ const matchedBy = async ($: EngineInterface, argv: string[]): Promise<string[] |
   return listed.exitCode === 0 ? commandLinesOf(listed.stdout) : null
 }
 
+// test -d の終了コードの読み方。ディレクトリなら 0、そうでなければ（無くても）1。ほかは調べ損ね
+const TEST_D_ANSWERS: Record<number, 'directory' | 'other' | undefined> = { 0: 'directory', 1: 'other' }
+
 const exists = async ($: EngineInterface, path: string): Promise<boolean> => (await $.process.run(['test', '-e', path], { timeoutMs: 5_000 })).exitCode === 0
 
 // 呼び出しを止める理由を返す。止めないなら null
@@ -44,10 +47,12 @@ const blockReason = async ($: EngineInterface, danger: Danger, home: string | un
       return null
     }
     case 'directories': {
-      for (const { path, why } of danger.paths) {
-        // WHY 調べ損ねたら止める: 広い場所のディレクトリを移すと、ほかのアプリが置き場所を見失う。読み損ねでは通さない
+      for (const { path, blocksWhen, why } of danger.paths) {
+        // WHY 調べ損ねたら止める: 広い場所のディレクトリを移すと、ほかのアプリが置き場所を見失い、大事なファイルを上書きすると戻せない。読み損ねでは通さない
         const checked = await $.process.run(['test', '-d', path], { timeoutMs: 5_000 }).catch(() => null)
-        if (checked === null || checked.exitCode !== 1) return why
+        // test -d は、ディレクトリなら 0、そうでなければ（無くても）1
+        const answer = checked === null ? undefined : TEST_D_ANSWERS[checked.exitCode]
+        if (answer === undefined || answer === blocksWhen) return why
       }
       return null
     }
