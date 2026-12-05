@@ -23,7 +23,7 @@ allowed-tools: Read, Grep, Glob, Write, Edit, Skill, mcp__rich__show, Bash(jj *)
 
 ## 中身を組み立てる
 
-書き始める前に、出す先がどこでも`compose-doc`スキルを読み込み、その「説明」の型（`~/.claude/skills/compose-doc/types/explanation.md`）で、読み手がすること、知らないこと、決めてほしいこと、説明の順番を決める。利用者に案の判断を仰ぐ資料や調査の報告なら、型の表で選び直す。`compose-doc`を読まずに見た目のスキル（`artifact-design`）だけで作ったページは、表のセルに長い文を詰めた読みにくいものになった（2026-11-24）。
+書き始める前に、出す先がどこでも`compose-doc`スキルを読み込み、その「説明」の型（`~/.claude/skills/compose-doc/types/explanation.md`）で、読み手がすること、知らないこと、決めてほしいこと、説明の順番を決める。利用者に案の判断を仰ぐ資料や調査の報告なら、型の表で選び直す。`compose-doc`を読まずに見た目だけを決めて作ったページは、表のセルに長い文を詰めた読みにくいものになった（2026-11-24）。
 
 本文の日本語は`~/.claude/docs/japanese-writing.md`に従う。
 
