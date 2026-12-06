@@ -34,7 +34,15 @@ export const LIMIT = {
   message: 16,
   state: 12,
   event: 10,
+  // 見本と型の例で最大の節（fixtures/render/sample.json の「議題」、170字）に余裕を足した値（pomesakaと確認、2026-12-06）
+  sectionProse: 200,
 } as const;
+
+/** 図で組む型。節ごとに文の部品の字数の合計を見て、1列の表も許さない（1列の表は文を縦に並べるだけになる）。
+ *  台本、台帳、一覧は文の部品で組むので見ない。
+ *  WHY 欄ごとの上限だけで足りない: 文を欄に分けて並べれば、図の無い段落を書けた
+ *  WHY NOT 2列以上の表を数える: 表は行と列で比べる構造で、型の決まりも対応は表にさせる。文を表へ移すのは、構造にする直しとして認める */
+export const PROSE_KINDS: readonly Kind[] = ["pyramid", "explanation"];
 
 export type Item = { text: string; mark?: string };
 export type QaPair = { q: string; a: string };
@@ -836,6 +844,26 @@ export function bodyText(doc: Doc): string {
   return out.map((s) => shown(s, heads)).join("\n");
 }
 
+/** 節の文の部品（cards、checklist、qa）の字数の合計。表、図、decide は数えない */
+export function proseWidth(section: Section, heads: Heads): number {
+  const texts = section.blocks.flatMap((b): string[] => {
+    switch (b.type) {
+      case "cards":
+        return b.items.flatMap((card) => [
+          card.title,
+          ...card.fields.flatMap((f) => [f.label, ...(f.value.kind === "text" ? f.value.items.map((i) => i.text) : f.value.items.flatMap((p) => [p.q, p.a]))]),
+        ]);
+      case "checklist":
+        return b.items.flatMap((i) => [i.label, i.text]);
+      case "qa":
+        return b.items.flatMap((i) => [i.q, i.a]);
+      default:
+        return [];
+    }
+  });
+  return texts.reduce((w, s) => w + textWidth(s, heads), 0);
+}
+
 /** 表の語のうち、本文に出ないもの。表に入れる語は書き手が「読み手の前提を見積もる」で選ぶので、本文の語が表にあるかは見ない。
  *  WHY 逆向きを見ない: PR、HTML、CI のように読み手が普段使う語まで表に入れさせると、表が膨らんで読まれなくなる */
 export function unusedTerms(terms: readonly Term[], body: string): string[] {
@@ -969,6 +997,18 @@ export function parseDoc(input: unknown): { ok: true; doc: Doc } | { ok: false; 
   }
   for (const { at, title } of pickMismatch(sections)) {
     c.fail(at, `推した案「${title}」が、決めてほしいこと（decide）のどの推す案にも無い。図と決めてほしいことで推す案をそろえる`);
+  }
+  if (PROSE_KINDS.includes(doc.kind)) {
+    sections.forEach((s, i) => {
+      const at = `sections[${i}]「${s.head}」`;
+      const w = proseWidth(s, heads);
+      if (w > LIMIT.sectionProse) {
+        c.fail(at, `cards、checklist、qa の字が合わせて${w}字で、節の上限${LIMIT.sectionProse}字を超える。図か表にするか、節か別の資料に分ける`);
+      }
+      s.blocks.forEach((b, j) => {
+        if (b.type === "table" && b.cols.length < 2) c.fail(`${at}.blocks[${j}](table).cols`, `${doc.kind} の表は2列以上にする。1列の表は文の並びになるので、比べる列を足すか図にする`);
+      });
+    });
   }
   for (const { at, id } of anchorClashes(sections, heads)) c.fail(at, `行の id「${id}」が、節の id かほかの番号の行と重なる。番号か節の id を変える`);
   const terms = termsOfDoc(doc);

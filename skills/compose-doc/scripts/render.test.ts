@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { bodyText, type Doc, LIMIT, parseDoc, pickMismatch, SHORTEN_HINT, stateGaps, textWidth, unusedTerms } from "./doc";
+import { bodyText, type Doc, headsOf, LIMIT, parseDoc, proseWidth, pickMismatch, SHORTEN_HINT, stateGaps, textWidth, unusedTerms } from "./doc";
 import { answerText, copyStatus, renderHtml } from "./render";
 
 const fixture = (name: string): unknown => JSON.parse(readFileSync(join(import.meta.dir, "fixtures", "render", name), "utf-8"));
@@ -104,8 +104,8 @@ describe("欄ごとの上限", () => {
     ]),
     ["bars の単位", LIMIT.unit, (s) => withBlock({ type: "bars", title: "t", unit: s, items: [{ label: "a", value: 1 }] })],
     // 言葉の表の語は本文に出る決まりがあるので、同じ語を表の欄にも置く
-    ["terms の語", LIMIT.termWord, (s) => ({ ...withBlock({ type: "table", cols: ["語"], rows: [[s]] }), ...pyramidFront, terms: [{ word: s, means: "m" }] })],
-    ["terms の意味", LIMIT.cell, (s) => ({ ...withBlock({ type: "table", cols: ["語"], rows: [["w"]] }), ...pyramidFront, terms: [{ word: "w", means: s }] })],
+    ["terms の語", LIMIT.termWord, (s) => ({ ...withBlock({ type: "table", cols: ["語", "意味"], rows: [[s, "m"]] }), ...pyramidFront, terms: [{ word: s, means: "m" }] })],
+    ["terms の意味", LIMIT.cell, (s) => ({ ...withBlock({ type: "table", cols: ["語", "意味"], rows: [["w", "m"]] }), ...pyramidFront, terms: [{ word: "w", means: s }] })],
     ["decide の問い", LIMIT.cell, (s) => withBlock(decideOf({ q: s }))],
     ["decide の選択肢", LIMIT.option, (s) => withBlock(decideOf({ options: [s, "b"], pick: "b" }))],
     ["カードの欄の問い", LIMIT.qaQ, (s) => withBlock({ type: "cards", items: [{ title: "t", fields: { 欄: [{ q: s, a: "a" }] } }] })],
@@ -887,7 +887,7 @@ describe("節の参照", () => {
 });
 
 describe("言葉の表（terms）", () => {
-  const body = { type: "table", cols: ["語"], rows: [["API を使う"]] };
+  const body = { type: "table", cols: ["語", "使い方"], rows: [["API", "API を使う"]] };
   const listFront = { kind: "list", audience: "相手", scope: "宿題", asOf: "12/1" };
   test.each([
     ["pyramid に置く", { ...withBlock(body), ...pyramidFront, terms: [{ word: "API", means: "窓口" }] }, true],
@@ -913,7 +913,7 @@ describe("言葉の表（terms）", () => {
 
   test("header の meta の後に、書いた順の dl を1つ出し、語をエスケープする", () => {
     const out = renderHtml(
-      docOf({ ...withBlock({ type: "table", cols: ["語"], rows: [["<b> と API"]] }), ...pyramidFront, terms: [{ word: "API", means: "窓口" }, { word: "<b>", means: "太字" }] }),
+      docOf({ ...withBlock({ type: "table", cols: ["語", "例"], rows: [["<b> と API", "x"]] }), ...pyramidFront, terms: [{ word: "API", means: "窓口" }, { word: "<b>", means: "太字" }] }),
     );
     expect(out.match(/<dl class="terms">/g)).toHaveLength(1);
     expect(out.indexOf('<ul class="meta">')).toBeLessThan(out.indexOf('<dl class="terms">'));
@@ -964,7 +964,7 @@ describe("本文の文字（bodyText）と使っていない語（unusedTerms）
   test.each([
     ["リンクの先の URL", W, () => at(qa, { lead: "[題](https://example.com/目印語)" })],
     ["節の id", "mejirushi", () => bodyText(docOf({ kind: "script", title: "t", lead: "l", sections: [{ id: "mejirushi", head: "h", blocks: [qa] }] }))],
-    ["terms の意味", W, () => at({ type: "table", cols: ["c"], rows: [["API"]] }, { ...pyramidFront, terms: [{ word: "API", means: W }] })],
+    ["terms の意味", W, () => at({ type: "table", cols: ["c", "d"], rows: [["API", "x"]] }, { ...pyramidFront, terms: [{ word: "API", means: W }] })],
   ])("含まない: %s", (_name, word, make) => {
     expect(make()).not.toContain(word);
   });
@@ -1330,5 +1330,153 @@ describe("本文の文字（bodyText）の残りの欄", () => {
     ["flow の枝の矢印の字", () => at(flowOf({ side: { at: 0, label: "l", edge: W } }))],
   ])("含む: %s", (_name, make) => {
     expect(make()).toContain(W);
+  });
+});
+
+// 欄ごとの上限だけでは、文を欄に分けて並べれば図の無い段落を書けた
+describe("節の文の字数の合計", () => {
+  const fronts: Record<string, Record<string, unknown>> = {
+    pyramid: pyramidFront,
+    explanation: { kind: "explanation", audience: "自分", scope: "方式" },
+    script: { kind: "script" },
+    ledger: { kind: "ledger", asOf: "2027-01-01" },
+    list: { kind: "list", audience: "相手", scope: "宿題", asOf: "2027-01-01" },
+  };
+  const docOfKind = (kind: string, sections: unknown[]) => ({ ...fronts[kind], title: "題", lead: "結論", sections });
+  /** 字数がちょうど w（整数）の qa。欄ごとの上限に収まるよう、30字以下に刻んで q と a に配る */
+  const qaOfWidth = (w: number, tail = "") => {
+    const slots = 2 * Math.ceil(w / 60);
+    const sizes = Array.from({ length: slots }, (_, i) => Math.floor(w / slots) + (i < w % slots ? 1 : 0));
+    const items = Array.from({ length: slots / 2 }, (_, i) => ({ q: full(sizes[2 * i] ?? 0), a: full(sizes[2 * i + 1] ?? 0) }));
+    const last = items[items.length - 1];
+    if (last) last.a += tail;
+    return { type: "qa", items };
+  };
+  const sectionOf = (head: string, w: number, tail = "") => ({ head, blocks: [qaOfWidth(w, tail)] });
+  const L = LIMIT.sectionProse;
+
+  test.each(["pyramid", "explanation"])("%s: 上限ちょうどは通り、半角1字足すと止まる", (kind) => {
+    expect(errorsOf(docOfKind(kind, [sectionOf("一", L)]))).toEqual([]);
+    expect(errorsOf(docOfKind(kind, [sectionOf("一", L, "a")]))).toHaveLength(1);
+  });
+
+  test("合計は節ごとに見て、資料全体では足さない", () => {
+    expect(errorsOf(docOfKind("pyramid", [sectionOf("一", L), sectionOf("二", L)]))).toEqual([]);
+  });
+
+  test("誤りは超えた節を指し、合計の字数と上限を書く", () => {
+    const errors = errorsOf(docOfKind("pyramid", [sectionOf("一", L), sectionOf("二", L, "a")]));
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toStartWith("sections[1]「二」");
+    expect(errors[0]).toContain(`${L + 0.5}字`);
+    expect(errors[0]).toContain(`上限${L}字`);
+  });
+
+  test("節の参照は、参照先の見出しの字で数える", () => {
+    // id の字（0.5）で数えれば上限の内、見出しの字（10）で数えると半角1字超える
+    const target = { id: "t", head: full(10), blocks: [{ type: "table", cols: ["a", "b"], rows: [["x", "y"]] }] };
+    const errors = errorsOf(docOfKind("pyramid", [sectionOf("一", L - 10, "a[[#t]]"), target]));
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toStartWith("sections[0]「一」");
+  });
+
+  test("文を cards、checklist、qa に分けて60文並べた節は止まる", () => {
+    const sentences = Array.from({ length: 20 }, (_, i) => full(14, "い") + String(i % 10));
+    const errors = errorsOf(
+      docOfKind("pyramid", [
+        {
+          head: "経緯",
+          blocks: [
+            { type: "cards", items: [{ title: "経緯", fields: { 本文: sentences } }] },
+            { type: "checklist", items: sentences.map((text, i) => ({ label: `段${i}`, text })) },
+            { type: "qa", items: sentences.map((a) => ({ q: "なぜか", a })) },
+          ],
+        },
+      ]),
+    );
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toStartWith("sections[0]「経緯」");
+  });
+
+  test("部品ごとには上限の内でも、cards、checklist、qa を足して超えれば止まる", () => {
+    const w = 80;
+    expect(w < L && 3 * w > L).toBe(true);
+    const pairs = qaOfWidth(w).items;
+    const errors = errorsOf(
+      docOfKind("pyramid", [
+        {
+          head: "経緯",
+          blocks: [
+            { type: "cards", items: [{ title: full(1), fields: { 本: pairs.flatMap((p) => [p.q, p.a]).map((s, i) => (i === 0 ? s.slice(2) : s)) } }] },
+            { type: "checklist", items: pairs.map((p) => ({ label: p.q, text: p.a })) },
+            qaOfWidth(w),
+          ],
+        },
+      ]),
+    );
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain(`${3 * w}字`);
+  });
+
+  test.each(["script", "ledger", "list"])("%s には上限を当てない", (kind) => {
+    expect(errorsOf(docOfKind(kind, [sectionOf("一", L, "a")]))).toEqual([]);
+  });
+
+  const widthOf = (blocks: unknown[]) => {
+    const doc = docOf({ kind: "script", title: "題", lead: "結論", sections: [{ head: "見出し", blocks }] });
+    const s = doc.sections[0];
+    if (!s) throw new Error("節が無い");
+    return proseWidth(s, headsOf(doc.sections));
+  };
+  const card = (title: string, fields: Record<string, unknown>, marks?: string[]) => ({ type: "cards", ...(marks ? { marks } : {}), items: [{ title, fields }] });
+  test.each([
+    ["カードの題", [card("あああ", { a: "b" })], 4],
+    ["欄の名前", [card("t", { あああ: "b" })], 4],
+    ["欄の値の文", [card("t", { a: "あああ" })], 4],
+    ["欄の値の配列", [card("t", { a: ["あああ", "b"] })], 4.5],
+    ["印の付いた文", [card("t", { a: [{ text: "あああ", mark: "印" }] }, ["印"])], 4],
+    ["欄の問いと答え", [card("t", { a: [{ q: "あああ", a: "b" }] })], 4.5],
+    ["checklist の label", [{ type: "checklist", items: [{ label: "あああ", text: "b" }] }], 3.5],
+    ["checklist の text", [{ type: "checklist", items: [{ label: "b", text: "あああ" }] }], 3.5],
+    ["qa の q", [{ type: "qa", items: [{ q: "あああ", a: "b" }] }], 3.5],
+    ["qa の a", [{ type: "qa", items: [{ q: "b", a: "あああ" }] }], 3.5],
+    ["装飾とリンクの先は数えない", [{ type: "qa", items: [{ q: "q", a: "`ab` [あ](https://x.example/long)" }] }], 3],
+    [
+      "表、図、decide は数えない",
+      [
+        { type: "table", cols: ["列"], rows: [["あああ"]] },
+        tl([{ label: "あああ", ticks: ["2027-01-02"] }]),
+        { type: "versus", axis: { from: "2027-01-01", to: "2027-01-31" }, items: ["案1", "案2"].map((title) => ({ title, point: "あああ", rows: [{ label: "行", ticks: ["2027-01-02"] }] })) },
+        { type: "bars", title: "あああ", unit: "件", items: [{ label: "あああ", value: 1 }] },
+        flowOf(),
+        seqOf(),
+        stateOf(),
+        decideOf({ q: "あああ" }),
+      ],
+      0,
+    ],
+  ])("proseWidth: %s", (_name, blocks, want) => {
+    expect(widthOf(blocks)).toBe(want);
+  });
+});
+
+// 1列の表は、文を縦に並べるだけで、節の文の字数の上限を避けられる
+describe("図で組む型の表の列", () => {
+  const tableDoc = (front: Record<string, unknown>, cols: string[]) => ({
+    ...front,
+    title: "題",
+    lead: "結論",
+    sections: [{ head: "見出し", blocks: [{ type: "table", cols, rows: [cols.map(() => "x")] }] }],
+  });
+  test.each([
+    ["pyramid の1列", pyramidFront, ["a"], false],
+    ["explanation の1列", { kind: "explanation", audience: "自分", scope: "方式" }, ["a"], false],
+    ["pyramid の2列", pyramidFront, ["a", "b"], true],
+    ["script の1列", { kind: "script" }, ["a"], true],
+    ["ledger の1列", { kind: "ledger", asOf: "2027-01-01" }, ["a"], true],
+    ["list の1列", { kind: "list", audience: "相手", scope: "宿題", asOf: "2027-01-01" }, ["a"], true],
+  ])("%s", (_name, front, cols, ok) => {
+    const errors = errorsOf(tableDoc(front, cols));
+    expect(errors).toEqual(ok ? [] : [expect.stringContaining(".blocks[0](table).cols")]);
   });
 });
