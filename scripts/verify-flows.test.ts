@@ -65,7 +65,7 @@ describe('findNested', () => {
     { name: 'evaluate の式の比較', source: "await page.evaluate('el.children.length > 2')", want: [] },
     { name: 'コメントの行', source: "// 前は root.$(':scope > .fold') で取っていた", want: [] },
   ])('$name', ({ source, want }) => {
-    expect(findNested(source).map(nested => nested.selector)).toEqual(want)
+    expect(findNested(source).map(nested => nested.selector)).toEqual([...want])
   })
 
   test('行の番号を数える', () => {
