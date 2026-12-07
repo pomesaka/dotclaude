@@ -3,7 +3,7 @@ name: design-doc
 description: 実装の前にレビューするDesign Docを書く。リポジトリにテンプレート（docs/design/TEMPLATE.md）が無ければ置く。
 when_to_use: 「Design Docを書いて」「設計ドキュメントを作って」「実装の前に設計をまとめて」「Design Docのテンプレートを置いて」と言われたとき。
 argument-hint: "[題材]"
-allowed-tools: Read, Write, Edit, Glob, Grep, AskUserQuestion, Bash(jj log *), Bash(git rev-parse *), Bash(date *), Bash(rg *), Bash(fd *)
+allowed-tools: Read, Write, Edit, Glob, Grep, AskUserQuestion, Agent, Bash(jj log *), Bash(git rev-parse *), Bash(date *), Bash(rg *), Bash(fd *)
 ---
 
 # Design Doc
@@ -51,7 +51,15 @@ git rev-parse --short HEAD
 
 やりたい処理が分かっていて、それを部品に分けるところで迷ったら、「処理の分け方」の節を先に書く。持ち主を決めた値と木から、ファイルの分け方と関数のシグネチャが決まり、「設計」のほかの節もその名前で書ける。
 
-## Step 4: 伝える
+## Step 4: 期待値の表で穴を探す
+
+書いたDesign Docだけを`test-designer`のサブエージェントに渡し、ケースと期待値の表を作らせる。会話の経緯は渡さない。具体的な入力で期待値を書こうとした時点で、文書に書かれていない設計の穴が見つかるためだ。
+
+- 報告の「未決（決めないと期待値が書けないもの）」の行は、Design Docの「未決の点」へ移す。期待値が書けない行は、例でなく問いだ（Example Mappingの問いのカード）
+- 「未決の点」が残っているうちは、合意を求めない。残したまま合意するなら、その理由を「未決の点」に書く
+- 表は、実装のときにそのまま使う。合意の後に設計が変わったら、変わった所だけ直させる
+
+## Step 5: 伝える
 
 書いたファイルの場所と、「未決の点」に残したものを伝える。文書の中身を、答えで繰り返さない。
 
