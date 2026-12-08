@@ -2,7 +2,7 @@
 
 > **TL;DR**: PulumiでAWSのインフラを書く、レビューする、GitHub Actionsからデプロイするときに読む。入門の内容は書かず、pomesakaの構成の決めごとと、実際に間違えた点だけを置く。
 
-整理する前の版は`archive/2026-11-16/docs/`の`pulumi.md`、`pulumi-aws.md`、`pulumi-cicd.md`にある（この文書は3つをまとめたもの）。GitHub Actionsだけの話は`github-actions.md`にある。
+整理する前の版は`../archive/2026-11-16/docs/`の`pulumi.md`、`pulumi-aws.md`、`pulumi-cicd.md`にある（この文書は3つをまとめたもの）。GitHub Actionsだけの話は`github-actions.md`にある。
 
 ## 構成の決めごと
 

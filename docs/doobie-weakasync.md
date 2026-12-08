@@ -1,6 +1,6 @@
 # doobieでTXを保ったままFの効果を呼ぶ（WeakAsync）
 
-Scalaのdoobieで、`FOR UPDATE SKIP LOCKED`で取った行ロックを持ったまま業務処理（SMTPの送信など）をして、結果を記録してcommitする、という1つのTXを書くときに読む。整理する前の版は`archive/2026-11-16/docs/doobie-weakasync.md`にある（typeclassの階層の説明と、実装の全体はそちら）。
+Scalaのdoobieで、`FOR UPDATE SKIP LOCKED`で取った行ロックを持ったまま業務処理（SMTPの送信など）をして、結果を記録してcommitする、という1つのTXを書くときに読む。整理する前の版は`../archive/2026-11-16/docs/doobie-weakasync.md`にある（typeclassの階層の説明と、実装の全体はそちら）。
 
 ```scala
 def process[F[_]: Async](xa: Transactor[F]): F[Unit] =

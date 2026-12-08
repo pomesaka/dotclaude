@@ -2,7 +2,7 @@
 
 > **TL;DR**: GitHub Actionsのworkflowを書く、直すときに読む。reusable workflowの権限、matrix、`GITHUB_TOKEN`でのpush、差分の取り方で実際に間違えた点を置く。Pulumiのデプロイの話は`pulumi.md`にある。
 
-整理する前の版は`archive/2026-11-16/docs/github-actions.md`にある。
+整理する前の版は`../archive/2026-11-16/docs/github-actions.md`にある。
 
 ## reusable workflowとcomposite action
 

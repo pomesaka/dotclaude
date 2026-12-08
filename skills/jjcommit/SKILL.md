@@ -45,9 +45,7 @@ jj commit -m "$(cat <<'EOF'
 <WHAT - 主要な変更内容>
 - 変更点の説明
 
-🤖 Generated with [Claude Code](https://claude.ai/code)
-
-Co-Authored-By: Claude <noreply@anthropic.com>
+<システムが渡した、コミットの帰属の行（Co-Authored-By など）>
 EOF
 )"
 ```

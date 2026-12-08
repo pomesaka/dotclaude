@@ -2,7 +2,7 @@
 
 > **TL;DR**: Anthropic API を使うアプリで実際に踏んだ罠（構造化出力の `oneOf`、`cache_control` の上限、PDF を vision で読ませる経路）。API の仕様そのものは、Claude Code 同梱の `claude-api` スキルで確かめる。
 
-整理する前の版は `archive/2026-11-16/docs/anthropic-api.md` にある。コードの例に出る `ai.toolRunner`、`cachedText`、`runAgentObject`、`agent.run`、`rasterizePdfPagesToPng` は、ある案件の社内ラッパーの名前で、公式 SDK のものではない。
+整理する前の版は `../archive/2026-11-16/docs/anthropic-api.md` にある。コードの例に出る `ai.toolRunner`、`cachedText`、`runAgentObject`、`agent.run`、`rasterizePdfPagesToPng` は、ある案件の社内ラッパーの名前で、公式 SDK のものではない。
 
 ## 構造化出力: `oneOf` は非対応
 

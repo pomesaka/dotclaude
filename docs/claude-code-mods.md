@@ -2,7 +2,7 @@
 
 > **TL;DR**: Mods（Claude Codeの画面や動きを変える拡張）を作ったときに実機と型定義で確かめた事実。作る前に`plugin-authoring`スキルを読み込む。型検査が通っても読み込みで弾かれる書き方があるので、`claude plugin validate`と`claude plugin test`で確かめる。
 
-Mods（`plugins/mods`）は早期アクセスで、型定義の冒頭に「予告なく変わる」とある。ここに書いたのは、v2.1.295で`mods/human-edit`と`mods/rich`を作ったときに確かめたことだ（2026-10-09）。版が上がったら、型定義（`<mod>/.claude-plugin/types/claude-code/index.d.ts`）で確かめ直す。整理する前の版は`archive/2026-11-16/docs/claude-code-mods.md`にある。
+Mods（`plugins/mods`）は早期アクセスで、型定義の冒頭に「予告なく変わる」とある。ここに書いたのは、v2.1.295で`mods/human-edit`と`mods/rich`を作ったときに確かめたことだ（2026-10-09）。版が上がったら、型定義（`<mod>/.claude-plugin/types/claude-code/index.d.ts`）で確かめ直す。整理する前の版は`../archive/2026-11-16/docs/claude-code-mods.md`にある。
 
 ## hookの設計（Modでも`settings.json`のhookでも）
 

@@ -2,7 +2,7 @@
 
 > **TL;DR**: チャートを描く、またはSQLの集計をチャートに渡すときに読む。SVGの円グラフの弧、凡例とツールチップの届く範囲、チャートライブラリのsvgのa11y、時系列の0埋めで実際に踏んだ罠をまとめてある。
 
-整理する前の版は`archive/2026-11-16/docs/`の`svg-charts.md`、`sql-time-series-charts.md`、`react-a11y.md`にある。
+整理する前の版は`../archive/2026-11-16/docs/`の`svg-charts.md`、`sql-time-series-charts.md`、`react-a11y.md`にある。
 
 ## SVGで円グラフを自前で描く
 

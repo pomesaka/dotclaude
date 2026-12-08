@@ -2,7 +2,7 @@
 
 > **TL;DR**: Cloudflare CLI（`cf`）のベータ版で実際に確かめた挙動と罠。使う方針は `CLAUDE.md` の「Claude Codeで使う道具」にある。ベータなので、コマンドは記憶で組まず、`cf cli search` と公式ドキュメントで確かめてから打つ。
 
-整理する前の版は `archive/2026-11-16/docs/cf.md` に、調べた経緯の細部は [archive/cf-2026-11-28.md](archive/cf-2026-11-28.md) にある。
+整理する前の版は `../archive/2026-11-16/docs/cf.md` に、調べた経緯の細部は [archive/cf-2026-11-28.md](archive/cf-2026-11-28.md) にある。
 
 2026-09-28 にベータ公開（[Changelog](https://developers.cloudflare.com/changelog/post/2026-09-28-cloudflare-cli-beta/)）。以下は 2026-09-30 に公式ドキュメント（[エージェント向けの使い方](https://developers.cloudflare.com/cf/agents/)・[wrangler からの対応表](https://developers.cloudflare.com/cf/wrangler/reference/)）で確認した内容。安定版までにコマンド・設定・ビルド出力が変わりうると明記されているので、食い違ったらドキュメントを正とする。
 

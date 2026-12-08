@@ -2,7 +2,7 @@
 
 > **TL;DR**: TypeScriptとReactを書いている途中で、Bun、Biome、Next.jsの開発環境が思ったとおりに動かないときに読む。差分には現れない道具の癖だけを集めてあり、レビューの基準には使わない。規約は`typescript.md`と`react.md`にある。
 
-整理する前の版は`archive/2026-11-16/docs/`の`typescript-gotchas.md`、`react.md`、`nextjs.md`にある。項目を足すときは、ライブラリの名前と版、確かめた年月を書く。
+整理する前の版は`../archive/2026-11-16/docs/`の`typescript-gotchas.md`、`react.md`、`nextjs.md`にある。項目を足すときは、ライブラリの名前と版、確かめた年月を書く。
 
 ## Bunとテスト
 

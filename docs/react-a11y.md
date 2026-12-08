@@ -2,7 +2,7 @@
 
 > **TL;DR**: ReactのUIにrole、`aria-*`、live region、ラベルを書くときとレビューするときに読む。Biomeのa11yルールが拒否する書き方と代わり、live regionの置き方、アクセシブル名の決めごと、実際に踏んだ罠をまとめてある。
 
-整理する前の版は`archive/2026-11-16/docs/react-a11y.md`にある。チャートのa11yは`charts.md`へ移した。
+整理する前の版は`../archive/2026-11-16/docs/react-a11y.md`にある。チャートのa11yは`charts.md`へ移した。
 
 ## Biomeのa11yルール
 

@@ -2,7 +2,7 @@
 
 > **TL;DR**: 積んだPRをGitHubのStackとして登録する拡張`gh stack`を、jjから使う手順と、実際に確かめた挙動。積んだPRを作る、直す、マージするときに読む。
 
-整理する前の版は`archive/2026-11-16/docs/gh-stack.md`にある。
+整理する前の版は`../archive/2026-11-16/docs/gh-stack.md`にある。
 
 2026-10-07に、公式ドキュメント（[About stacked pull requests](https://docs.github.com/en/pull-requests/get-started/about-stacked-prs)・[Roll out](https://docs.github.com/en/pull-requests/tutorials/roll-out-stacked-prs)）と`github/gh-stack`のREADME（main）を読み、ある案件のPR10本で試してまとめた。拡張はv0.2.0、`gh`は2.100.0。新しい拡張なので、コマンドは記憶で組まず`gh stack <command> --help`で確かめる。
 

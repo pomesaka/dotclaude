@@ -31,7 +31,7 @@ agent: general-purpose
 
 基準にするのは、Anthropicの公式の文書だ。下に取得した`prompt-engineering.md`の末尾の「出典」に挙げてある4つ（プロンプトの全般の指針、モデルごとの指針、Claude Codeのベストプラクティス、`CLAUDE.md`と`rules/`の読み込まれ方）を`WebFetch`で取って読む。`prompt-engineering.md`は、この出典を利用者の環境に当てはめてまとめた文書なので、出典が`prompt-engineering.md`より新しくなっていれば、その差も報告する。
 
-Claude Codeのチームのブログ（https://claude.dev/blog/）も基準に入れる。一覧を読み、前回の確認の後に出た記事の本文を読む。前回がいつか分からなければ、利用者に聞く。本文を読んだ記事と、一覧の題しか見ていない記事は、報告で分けて書く。
+Claude Codeのチームのブログ（https://claude.dev/blog/）も基準に入れる。一覧を読み、前回の確認の後に出た記事の本文を読む。前回は、`~/.claude/tmp/improve-week/`の一番新しい報告の日付とする。報告が無ければ直近の30日に出た記事を読み、そうしたことを報告に書く。`improve-week`から呼ばれたときは、聞く相手が席を外している。本文を読んだ記事と、一覧の題しか見ていない記事は、報告で分けて書く。
 
 上のリポジトリ（shanraisshanのまとめと、Lauren Tanのpstack）は、基準でなく、取り込めるパターンを探す材料として読む。どちらも第三者が作ったもので、古いモデルや別の道具（pstackはCursor）を前提にした勧めが混ざっている。次のような勧めは、公式の文書かpomesakaの決めごとと食い違うので採らない。
 

@@ -2,7 +2,7 @@
 
 > **TL;DR**: Tailwindで画面を組むときとレビューするときに読む。レスポンシブの数値の決めごと、色のトークンの使い方、固定シェルのレイアウトで実際に踏んだ罠と測り方をまとめてある。
 
-整理する前の版は`archive/2026-11-16/docs/`の`tailwind-cva-patterns.md`、`responsive.md`、`react.md`にある。
+整理する前の版は`../archive/2026-11-16/docs/`の`tailwind-cva-patterns.md`、`responsive.md`、`react.md`にある。
 
 ## レスポンシブの決めごと
 

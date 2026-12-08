@@ -2,7 +2,7 @@
 
 > **TL;DR**: Next.js App Routerのページ、Server Action、Suspenseを書くときとレビューするときに読む。層の決めごと（featuresのViewとの境界、ルーティング）、Suspenseのfallbackが出る条件、ビルドと実行時に実際に踏んだ罠をまとめてある。Reactの規約は`react.md`にある。
 
-整理する前の版は`archive/2026-11-16/docs/nextjs.md`にある。SCはServer Component、CCはClient Componentを指す。
+整理する前の版は`../archive/2026-11-16/docs/nextjs.md`にある。SCはServer Component、CCはClient Componentを指す。
 
 ## 規約
 

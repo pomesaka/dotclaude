@@ -2,7 +2,7 @@
 
 > **TL;DR**: コードのまとまりと境界を見る問いと、設計で実際に間違えた点を置く。コードレビューと、複雑さの診断で読む。
 
-整理する前の版は`archive/2026-11-16/docs/`の`cohesion.md`、`readability.md`、`design.md`に、原則にまとめたときに消えた元の文は[archive/code-design-2026-11-27.md](archive/code-design-2026-11-27.md)にある。命名は`glossary-policy.md`、コメントと実装の規則は`coding-policy.md`、言語ごとの作法は`go.md`と`typescript.md`が持つ。
+整理する前の版は`../archive/2026-11-16/docs/`の`cohesion.md`、`readability.md`、`design.md`に、原則にまとめたときに消えた元の文は[archive/code-design-2026-11-27.md](archive/code-design-2026-11-27.md)にある。命名は`glossary-policy.md`、コメントと実装の規則は`coding-policy.md`、言語ごとの作法は`go.md`と`typescript.md`が持つ。
 
 ## まとまりを見る問い
 
@@ -50,9 +50,9 @@
 
 クライアントが`stateUrl(id)`のようなURLの文字列を返すと、fetchとパースが呼び出し側に移り、スキーマがクライアントと呼び出し側の両方に重複する。クライアントは、URL、スキーマ、fetch、`EventSource`、パースをすべて持ち、呼び出し側には型のついた値だけを渡す。
 
-- 読み取りは`getState(id): Promise<Job | null>`。失敗でthrowせず`null`を返すと、購読を始める前の初期値としてそのまま使える
+- 読み取りは`getState(id): Promise<StateResult>`で、「まだ無い」（成功で`null`）と、通信やパースの失敗を分けて返す。失敗を`null`に丸めると、購読を始める前の初期値として「まだ無い」と同じに描かれ、失敗が画面に出ない（`coding-policy.md`の「失敗を、正しい値と区別できる形にする」）
 - 購読は`streamEvents(id, signal): AsyncIterable<Event>`。`EventSource`はクライアントの中に閉じる
-- 操作（`kick`など）は失敗でthrowする。読み取りと操作で失敗の返し方が違うのは、呼び出し側の使い方が違うからで、揃えない
+- 操作（`kick`など）も、失敗をResult型で返す（上の「失敗しうる操作は、失敗を戻り値の型で表しているか」。書き方は`typescript.md`の`KickResult`）
 
 購読の受け手がReactのeffect 1つなら、callback（`onEvent`、`onError`、unsubscribe）でなく`AsyncIterable`で返す。callbackだと、受け手は停止の処理を完了、失敗、エラー、unmountの複数の箇所から呼び、`setState`のupdaterの中で副作用を起こすことになる。`AsyncIterable`にすると、受け手は`await getState()`の後に`for await`を回す1つの関数になり、停止はループの終了と`signal.abort()`に集まり、初期値の取得と購読の順番も入れ替わらない。代わりに、クライアントの側に、届いたイベントをqueueに積んで`for await`へ渡す処理が要る。`EventSource`を閉じる処理は、generatorの`finally`の1か所に置く。受け手が複数あるか、Reactでないなら、callbackでよい。
 

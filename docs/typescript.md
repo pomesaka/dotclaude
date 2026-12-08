@@ -2,7 +2,7 @@
 
 > **TL;DR**: TypeScriptを書くときとレビューするときに読む。一般的な作法から外れるpomesakaの選択、`as`を使わずに型を付ける方法、型検査を通るのに実行時に壊れた罠をまとめてある。道具と版に依る罠（Bun、Biome、開発環境）は`ts-react-tooling-gotchas.md`にある。
 
-整理する前の版は`archive/2026-11-16/docs/typescript.md`と`archive/2026-11-16/docs/typescript-gotchas.md`に、2026-11-27に消した項目は[archive/typescript-2026-11-27.md](archive/typescript-2026-11-27.md)にある。
+整理する前の版は`../archive/2026-11-16/docs/typescript.md`と`../archive/2026-11-16/docs/typescript-gotchas.md`に、2026-11-27に消した項目は[archive/typescript-2026-11-27.md](archive/typescript-2026-11-27.md)にある。
 
 ## 規約
 
@@ -12,7 +12,7 @@
 - **Result型には、型と同じ名前の`const`に`ok`と`fail`のコンストラクタを置いてよい**（`KickResult.fail("FORBIDDEN", ...)`）。ガード節で同じ形のエラーを何度も組み立てる箇所に使う。`fail`の中身がどのResult型でも同じなら、共通の関数にする。
 - **unionの値は`as const`の配列を先に定義し、型、`z.enum`、UIの選択肢をそこから導く**。別々に書くと、型に足した値がUIに出ない。
 - **あるフィールドの有無が`status`などの値で決まるなら、optionalにせずdiscriminated unionにする**。実行時のガードとそのテストが要らなくなる。判別子を確かめる前に読むフィールド（`useEffect`の依存、派生値の計算）と、どの場合でも任意のフィールドはbaseに残す。
-- **unionの`switch`は全caseを書き、`default`に`x satisfies never;`を置く**。`const _x: never = x`は`noUnusedLocals`でTS6133になる（`_`の除外はparameterだけに効く。TS 5.9.3と7.0.2で確認）。`default`の後始末は値の出どころで決める。DB由来の値ならwarnして既定値を返し（throwするとサービス全体が止まる）、自前で組み立てた値ならthrowする。`map`や`reduce`のコールバックの中では、Biomeの`useIterableCallbackReturn`が`default`の戻り値を求めるので、`x satisfies never;`の後に`return null`を書く。定数のマップは`Record<Union, V>`にして、`?? fallback`を消す。
+- **unionの`switch`は全caseを書き、`default`に`x satisfies never;`を置く**。`const _x: never = x`は`noUnusedLocals`でTS6133になる（`_`の除外はparameterだけに効く。TS 5.9.3と7.0.2で確認）。`default`の後始末は値の出どころで決める。DB由来の値ならwarnして、既知の値と区別できる値（`unknown`の種類）を返し（throwするとサービス全体が止まる。既知の値の1つに丸めると、正しそうな値として通る。`coding-policy.md`の「失敗を、正しい値と区別できる形にする」）、自前で組み立てた値ならthrowする。`map`や`reduce`のコールバックの中では、Biomeの`useIterableCallbackReturn`が`default`の戻り値を求めるので、`x satisfies never;`の後に`return null`を書く。定数のマップは`Record<Union, V>`にして、`?? fallback`を消す。
 - **必ず在るものをoptionalやデフォルト値で受けない**。渡し忘れが型エラーにならない。APIが必ず返すフィールドはrequiredにし、requiredのpropsの分割代入にデフォルト値を付けない。「無い」は`T | null`を必須にして表す（`amount?: number | null`は省略と`null`を区別できない）。
 - **モジュールを越える型は明示して宣言する**。`ReturnType<typeof fn>`は実装の変更を型エラーなしで呼び出し側へ伝えるので、内部のヘルパーに限る。判断基準は「この型は、ほかのモジュールの引数か戻り値としてexportされるか」。
 - **DBの行の型に`Row`、`NewRow`を付け、ドメインの型が正規の名前を持つ**（`AgentAction`と`AgentActionRow`）。広く参照されるドメインの型の名前を安定させる。discriminated unionのリテラル型もドメイン層に置き、schemaが`import type`で参照する。

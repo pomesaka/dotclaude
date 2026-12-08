@@ -1,6 +1,6 @@
 # Codex Notes
 
-The version before the 2026-11-16 cleanup is at `archive/2026-11-16/docs/codex.md`.
+The version before the 2026-11-16 cleanup is at `../archive/2026-11-16/docs/codex.md`.
 
 ## Skills Compatibility
 

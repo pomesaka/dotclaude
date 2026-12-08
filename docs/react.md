@@ -2,7 +2,7 @@
 
 > **TL;DR**: Reactのコンポーネントとフックを書くときとレビューするときに読む。pomesakaの設計の選択（Container/Presenter、フックの名付け、状態の持ち方）と、React 19、TanStack Query、Radix UIで実際に踏んだ罠をまとめてある。a11yは`react-a11y.md`、App RouterとSuspenseは`nextjs.md`にある。
 
-整理する前の版は`archive/2026-11-16/docs/react.md`と`archive/2026-11-16/docs/react-gotchas.md`にある。
+整理する前の版は`../archive/2026-11-16/docs/react.md`と`../archive/2026-11-16/docs/react-gotchas.md`にある。
 
 ## 規約
 
