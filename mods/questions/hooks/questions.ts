@@ -89,3 +89,44 @@ export const explainMessage = (question: OpenQuestion, instruction: string | und
 
 // 選択肢に無い答えを利用者が書くときに、入力欄に入れておく書き出し
 export const answerOpening = (question: OpenQuestion): string => `${labelOf(question)}（${question.question}）は、`
+
+// 利用者の言葉の控え。after は、その文が届いたときに付け終えていた、いちばん大きい番号。
+// WHY 番号で「問いの後」を測る: 番号は付け直さないので、after >= n なら Qn を足した後に届いた文だと分かる。保留に時刻の欄を足さずに済む
+export type SaidLine = { text: string; after: number }
+
+// 控えに覚える文の数。答えの無い保留を外すまでに、利用者が打つ文の数より十分多くする
+export const SAID_MAX = 50
+
+// 比べるときは、空白の並びを 1 つの空白とみなす。Claude が引くときに、改行や空白の数が変わっても通す
+const squeeze = (value: string): string => value.replace(/\s+/g, ' ').trim()
+
+// $.store から読んだ値を、控えの並びに戻す。形の合わない項目は飛ばす
+export const saidOf = (stored: unknown): SaidLine[] =>
+  Array.isArray(stored)
+    ? stored.flatMap((item: unknown) => {
+        const said = field(item, 'text')
+        const after = field(item, 'after')
+        return typeof said === 'string' && typeof after === 'number' ? [{ text: said, after }] : []
+      })
+    : []
+
+// 控えの末尾に足す。上限を超えたら古いものから落とす
+export const withSaid = (list: SaidLine[], said: SaidLine, max: number): SaidLine[] => [...list, said].slice(-max)
+
+// resolve_question ツールの入力から、利用者の言葉を読む。無ければ空文字列
+export const userAnswerOf = (input: unknown): string => text(field(input, 'user_answer'))
+
+// 保留を外してよいかを決める。外せなければ、理由の文字列を返す。
+// WHY 答えの無い保留を拒む: 仮置きで進めた問いを Claude が自分の判断で外すと、利用者が決めたことと区別が付かなくなる（2026-12-08、retro の控え chydyq）。
+// WHY 利用者の言葉を控えと照らす: 引数を足すだけだと、利用者が決めたと思い込んだ Claude が、それらしい言葉を作って通せる。
+// 利用者が会話で答えたなら、その文はこのセッションに届いている
+export const resolveRefusal = (question: OpenQuestion, userAnswer: string, said: SaidLine[]): string | null => {
+  if (question.answer !== null) return null
+  const label = labelOf(question)
+  if (userAnswer === '') {
+    return `the user has not answered ${label} yet. Keep it open and keep working on the assumed choice. If the user settled it in this conversation (an answer such as '${label} は A で', a conclusion from a consultation, or telling you to drop it), call again with their words as user_answer.`
+  }
+  const quoted = squeeze(userAnswer)
+  if (said.some(line => line.after >= question.id && squeeze(line.text).includes(quoted))) return null
+  return `user_answer is not in anything the user said since ${label} was asked. Quote the user's own words exactly as they wrote them. If the user has not settled ${label}, keep it open.`
+}

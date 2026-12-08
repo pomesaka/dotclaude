@@ -1,4 +1,5 @@
 import { expect, test } from 'claude-code/testing'
+import type { PromptOrigin } from 'claude-code'
 import type { OpenQuestion } from '../types'
 import { SESSION_CONTEXT } from '../hooks/context'
 import { START, line, questionsPane, world } from './world'
@@ -8,6 +9,8 @@ const LIST = 'mcp__questions__list_questions'
 const RESOLVE = 'mcp__questions__resolve_question'
 const ASKED = { question: '上限は何件か', detail: '一覧に覚える数', options: ['50 件', '100 件'], assumed: '100 件' }
 const Q1: OpenQuestion = { id: 1, ...ASKED, answer: null }
+const UNANSWERED =
+  "resolve_question failed: the user has not answered Q1 yet. Keep it open and keep working on the assumed choice. If the user settled it in this conversation (an answer such as 'Q1 は A で', a conclusion from a consultation, or telling you to drop it), call again with their words as user_answer."
 const Q2: OpenQuestion = { id: 2, question: '名前をどうするか', detail: '', options: ['pending', 'todo'], assumed: 'pending', answer: null }
 
 test('add_question で、Claude が保留を一覧に残す。pane に番号、問い、説明、選択肢が出る', async ($, on) => {
@@ -53,6 +56,14 @@ const DENIED: { name: string; tool: typeof ADD | typeof RESOLVE; input: { [key: 
     input: { id: 'Q1' },
     deny: 'resolve_question failed: id must be a positive integer (the number after Q)',
   },
+  {
+    // 仮置きで進めた問いを、Claude が自分の判断で外して、利用者が決めたことにしないようにする
+    name: 'resolve_question は、利用者の答えが無い問いを、user_answer 無しでは拒む',
+    tool: RESOLVE,
+    input: { id: 1 },
+    deny: UNANSWERED,
+  },
+  { name: 'resolve_question は、空の user_answer を答えと見なさない', tool: RESOLVE, input: { id: 1, user_answer: '  ' }, deny: UNANSWERED },
 ]
 
 for (const one of DENIED) {
@@ -66,8 +77,71 @@ for (const one of DENIED) {
   })
 }
 
-test('resolve_question で、Claude が決まった保留を外す', async ($, on) => {
-  const seen = world(on, { stored: { 'qs:s1': [Q1, Q2] } })
+type Said = { text: string; origin: PromptOrigin }
+const typed = (text: string): Said => ({ text, origin: { kind: 'composer' } })
+const NOT_SAID =
+  "resolve_question failed: user_answer is not in anything the user said since Q1 was asked. Quote the user's own words exactly as they wrote them. If the user has not settled Q1, keep it open."
+
+// 利用者の答えが無い Q1 を、user_answer 付きで外す。before は問いを足す前、after は足した後に届いた文
+const BY_WORDS: { name: string; before: Said[]; after: Said[]; userAnswer: string; deny?: string }[] = [
+  { name: '利用者が打った文から抜き出した言葉なら外す', before: [], after: [typed('Q1 は 50 件で。ほかは任せる')], userAnswer: 'Q1 は 50 件で', deny: undefined },
+  { name: '空白の違いは同じと見なす', before: [], after: [typed('Q1 は\n50 件で')], userAnswer: 'Q1 は 50 件で', deny: undefined },
+  {
+    name: 'Remote Control から送った文も、利用者の言葉に数える',
+    before: [],
+    after: [{ text: 'Q1 は要らない', origin: { kind: 'bridge' } }],
+    userAnswer: 'Q1 は要らない',
+    deny: undefined,
+  },
+  {
+    // 相談の結論の文は、この Mod が利用者の言葉として送る
+    name: '相談の結論の文も、利用者の言葉に数える',
+    before: [],
+    after: [{ text: 'Q1（上限は何件か）について相談した結論: 件数でなく日数で切る', origin: { kind: 'plugin', name: 'questions', asUser: true } }],
+    userAnswer: '件数でなく日数で切る',
+    deny: undefined,
+  },
+  // 今回の間違い: 利用者が言っていないことを、決まったことにして外す
+  { name: '利用者が言っていない言葉なら拒む', before: [], after: [typed('次の作業に進んで')], userAnswer: 'Q1 は 50 件で', deny: NOT_SAID },
+  { name: '問いを足す前の文は数えない', before: [typed('Q1 は 50 件で')], after: [], userAnswer: 'Q1 は 50 件で', deny: NOT_SAID },
+  {
+    name: 'ほかのセッションからの伝言は、利用者の言葉に数えない',
+    before: [],
+    after: [{ text: 'Q1 は 50 件で', origin: { kind: 'peer' } }],
+    userAnswer: 'Q1 は 50 件で',
+    deny: NOT_SAID,
+  },
+  {
+    name: 'ほかの hook が止めた文は、利用者の言葉に数えない',
+    before: [],
+    after: [typed('止められる: Q1 は 50 件で')],
+    userAnswer: 'Q1 は 50 件で',
+    deny: NOT_SAID,
+  },
+]
+
+for (const one of BY_WORDS) {
+  test(`答えの無い保留を user_answer で外す: ${one.name}`, async ($, on) => {
+    const seen = world(on, { dropsSubmitStartingWith: '止められる' })
+    await $.session.start(START)
+    for (const said of one.before) await $.prompt.submit(said)
+    await $.tool.call({ tool: ADD, ...ASKED })
+    await $.tool.call({ tool: ADD, question: Q2.question, detail: Q2.detail, options: Q2.options, assumed: Q2.assumed })
+    for (const said of one.after) await $.prompt.submit(said)
+
+    const called = await $.tool.call({ tool: RESOLVE, id: 1, user_answer: one.userAnswer })
+    if (one.deny === undefined) {
+      expect(called.result).toBe('Q1 removed. 1 open.')
+      expect(seen.store.get('qs:s1')).toEqual([Q2])
+    } else {
+      expect(called.deny).toBe(one.deny)
+      expect(seen.store.get('qs:s1')).toEqual([Q1, Q2])
+    }
+  })
+}
+
+test('pane で答えが選ばれた保留は、user_answer 無しで外す', async ($, on) => {
+  const seen = world(on, { stored: { 'qs:s1': [{ ...Q1, answer: '50 件' }, Q2] } })
   await $.session.start(START)
 
   const called = await $.tool.call({ tool: RESOLVE, id: 1 })
@@ -81,7 +155,8 @@ test('いちばん大きい番号を外した後に足しても、その番号�
 
   await $.tool.call({ tool: ADD, ...ASKED })
   await $.tool.call({ tool: ADD, question: Q2.question, detail: Q2.detail, options: Q2.options, assumed: Q2.assumed })
-  await $.tool.call({ tool: RESOLVE, id: 2 })
+  await $.prompt.submit(typed('Q2 は要らない'))
+  await $.tool.call({ tool: RESOLVE, id: 2, user_answer: 'Q2 は要らない' })
   const called = await $.tool.call({ tool: ADD, question: '並びをどうするか', options: ['古い順', '新しい順'], assumed: '古い順' })
 
   expect(called.result).toBe('Recorded as Q3. 2 open.')
@@ -228,6 +303,8 @@ for (const one of STARTS) {
 const NAMED = [
   'mcp__questions__add_question',
   'mcp__questions__resolve_question',
+  // 答えの無い保留を外すときの引数
+  'user_answer',
   'mcp__questions__list_questions',
   'mcp__questions__follow_session',
   'mcp__questions__unfollow_session',

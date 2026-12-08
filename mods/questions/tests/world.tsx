@@ -54,6 +54,8 @@ export type Given = {
   talk?: { role: 'user' | 'assistant'; text: string }[]
   // true は、Claude へ送る文を、ほかの hook が止める（drop）
   dropsSubmit?: boolean
+  // この書き出しで始まる文だけを、ほかの hook が止める（drop）
+  dropsSubmitStartingWith?: string
   // true は、Claude へ送る文が失敗する（reject）
   failsSubmit?: boolean
 }
@@ -145,6 +147,7 @@ export const world = (on: On, given: Given = {}) => {
   })
   on('prompt.submit', (_$, e) => {
     if (given.dropsSubmit === true && !isSubmitAllowed) return { drop: 'held by another hook' }
+    if (given.dropsSubmitStartingWith !== undefined && e.text.startsWith(given.dropsSubmitStartingWith)) return { drop: 'held by another hook' }
     if (given.failsSubmit === true) throw new Error('submit failed')
     submitted.push(e.text)
     if (e.origin.kind === 'plugin' && e.origin.asUser === true) asUser.push(e.text)

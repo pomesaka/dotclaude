@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register } from 'claude-code'
+import type { EngineInterface, PromptOrigin, PromptSubmitInput, Register } from 'claude-code'
 
 import type { Consult, FollowedSession, OpenQuestion, OthersQuestions } from '../types'
 import {
@@ -33,8 +33,14 @@ import {
   parseQuestion,
   parseQuestionId,
   questionsOf,
+  resolveRefusal,
+  SAID_MAX,
+  saidOf,
+  userAnswerOf,
   withAnswer,
+  withSaid,
 } from './questions'
+import type { SaidLine } from './questions'
 import {
   QUEUED_PREFIX,
   followedOf,
@@ -93,6 +99,8 @@ const QUESTIONS_PREFIX = 'qs:'
 const QUESTION_LAST_PREFIX = 'qlast:'
 // 1 つのセッションで覚える保留の数。古いものから落とす
 const QUESTIONS_MAX = 100
+// このセッションに届いた、利用者の言葉の控え。答えの無い保留を外すときに照らす。キーは said:<セッションID>
+const SAID_PREFIX = 'said:'
 
 // 束ねたセッションの一覧。キーは follow:<束ねる側のセッションID>
 const FOLLOW_PREFIX = 'follow:'
@@ -150,11 +158,17 @@ Use it when you need a question's wording or choices again, for example to expla
 const LIST_TOOL_SCHEMA = { type: 'object', properties: {} }
 const RESOLVE_TOOL_NAME = 'resolve_question'
 const RESOLVE_TOOL = 'mcp__questions__resolve_question'
-const RESOLVE_TOOL_DESCRIPTION = `Remove an open question from the user's open questions pane, once the user has settled it and you have applied the decision.`
+const RESOLVE_TOOL_DESCRIPTION = `Remove an open question from the user's open questions pane, once the user has settled it and you have applied the decision.
+A question the user has not answered on the pane is refused: you assumed a choice, the user did not make it. If the user settled it in this conversation instead, pass their words as user_answer.`
 const RESOLVE_TOOL_SCHEMA = {
   type: 'object',
   properties: {
     id: { type: 'integer', minimum: 1, description: 'The number of the question: 3 for Q3.' },
+    user_answer: {
+      type: 'string',
+      description:
+        "Only for a question with no answer from the pane: the user's own words that settled it, quoted exactly from a message they sent after it was asked (an answer such as 'Q3 は A で', a consultation's conclusion, or telling you to drop it).",
+    },
   },
   required: ['id'],
 }
@@ -184,7 +198,7 @@ const UNFOLLOW_TOOL_SCHEMA = {
 
 // このセッションの値を $.store に書く。キーは <prefix><セッションID>。覚えておくセッションの数を超えたら、古いものから消す。
 // WHY 消してから書く: $.store.keys() の並びを「最後に書いた順」に保ち、古いセッションから落とせるようにする
-const saveForSession = async ($: EngineInterface, prefix: string, value: OpenQuestion[] | FollowedSession[] | number): Promise<void> => {
+const saveForSession = async ($: EngineInterface, prefix: string, value: OpenQuestion[] | FollowedSession[] | SaidLine[] | number): Promise<void> => {
   const key = `${prefix}${await $.session.id()}`
   await $.store.delete(key)
   await $.store.set(key, value)
@@ -199,6 +213,20 @@ const loadQuestions = async ($: EngineInterface): Promise<OpenQuestion[]> =>
 const saveQuestions = async ($: EngineInterface, list: OpenQuestion[]): Promise<void> => {
   await saveForSession($, QUESTIONS_PREFIX, list)
   await update($, questions, current => (JSON.stringify(current) === JSON.stringify(list) ? current : list))
+}
+
+const loadSaid = async ($: EngineInterface): Promise<SaidLine[]> => saidOf(await $.store.get(`${SAID_PREFIX}${await $.session.id()}`))
+
+// 利用者の言葉として数える出どころ。利用者が端末かRemote Controlで打った文と、Mod が利用者の言葉として送った文（pane の答え、相談の結論、rich の答え）。
+// WHY 伝言や知らせを数えない: ほかのセッションや裏の処理が書いた文は、利用者が決めた印にならない
+const isUserWords = (origin: PromptOrigin): boolean =>
+  origin.kind === 'composer' || origin.kind === 'bridge' || (origin.kind === 'plugin' && origin.asUser === true)
+
+// 利用者の言葉を控えに足す。after には、いま付け終えている、いちばん大きい番号を入れる
+const rememberSaid = async ($: EngineInterface, said: string): Promise<void> => {
+  const last = lastIdOf(await $.store.get(`${QUESTION_LAST_PREFIX}${await $.session.id()}`))
+  const after = (await loadQuestions($)).reduce((largest, one) => Math.max(largest, one.id), last)
+  await saveForSession($, SAID_PREFIX, withSaid(await loadSaid($), { text: said, after }, SAID_MAX))
 }
 
 // 保留を一覧から外す。返すのは、外した後の一覧。その番号が無ければ null
@@ -516,6 +544,22 @@ const restoreQuestions =async ($: EngineInterface): Promise<void> => {
   await update($, questions, () => list)
 }
 
+// メインへ届く文のうち、相談が受け取るものなら、捨てる理由を返す。受け取らなければ null。
+// 中身の決まりは、register の prompt.submit の hook の説明にある
+const takenByConsult = async ($: EngineInterface, e: PromptSubmitInput): Promise<string | null> => {
+  if (e.origin.kind === 'task-notification') {
+    return (await isConsultAgent($, notifiedAgentOf(e.text) ?? undefined)) ? CONSULT_NOTICE_DROPPED : null
+  }
+  if (e.origin.kind !== 'plugin' || consultPressedAt === null) return null
+  const isFresh = (await $.clock.now()) - consultPressedAt <= CONSULT_PRESS_WINDOW_MS
+  consultPressedAt = null
+  const current = isFresh ? await currentConsult($) : null
+  const option = current === null || current.isHandingOff ? null : pickedOption(e.text, current.question.options)
+  if (option === null) return null
+  void handOffConsult($, option, true).catch(() => undefined)
+  return CONSULT_ANSWER_TAKEN
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.tool.register({ name: QUESTION_TOOL_NAME, description: QUESTION_TOOL_DESCRIPTION, inputSchema: QUESTION_TOOL_SCHEMA, isDeferred: false })
@@ -576,6 +620,10 @@ export const register: Register = on => {
   on('tool.call', { tool: RESOLVE_TOOL }, async ($, e) => {
     const id = parseQuestionId(e)
     if (typeof id === 'string') return { deny: `resolve_question failed: ${id}` }
+    const question = (await loadQuestions($)).find(one => one.id === id)
+    if (question === undefined) return { deny: `resolve_question failed: there is no Q${id} on the list` }
+    const refusal = resolveRefusal(question, userAnswerOf(e), await loadSaid($))
+    if (refusal !== null) return { deny: `resolve_question failed: ${refusal}` }
     const rest = await dropQuestion($, id)
     if (rest === null) return { deny: `resolve_question failed: there is no Q${id} on the list` }
     return { result: `Q${id} removed. ${rest.length} open.` }
@@ -650,18 +698,15 @@ export const register: Register = on => {
   //    WHY 受け取る: そのまま渡すと、相談の要約が付かず、相談も閉じない。
   //    WHY 選択肢を読み取れなければ渡す: 保留と関係の無い質問への答えかもしれない。止めると、答えが消える。
   // 捨てると、会話の行に「Prompt dropped by a hook: 理由」が 1 行出る（v2.1.296 で確認）
+  // 渡した文のうち利用者の言葉は控える。答えの無い保留を resolve_question で外すときに、Claude が引いた言葉と照らす。
+  // WHY 入った文だけを控える: ほかの hook が止めた文は、Claude も読んでいない
+  // WHY 1 つの hook にまとめる: エンジンは、matcher の無い同じ出来事の hook を 1 つの Mod に 2 つ置かせない
   on('prompt.submit', async ($, e, next) => {
-    if (e.origin.kind === 'task-notification') {
-      return (await isConsultAgent($, notifiedAgentOf(e.text) ?? undefined)) ? { drop: CONSULT_NOTICE_DROPPED } : next(e)
-    }
-    if (e.origin.kind !== 'plugin' || consultPressedAt === null) return next(e)
-    const isFresh = (await $.clock.now()) - consultPressedAt <= CONSULT_PRESS_WINDOW_MS
-    consultPressedAt = null
-    const current = isFresh ? await currentConsult($) : null
-    const option = current === null || current.isHandingOff ? null : pickedOption(e.text, current.question.options)
-    if (option === null) return next(e)
-    void handOffConsult($, option, true).catch(() => undefined)
-    return { drop: CONSULT_ANSWER_TAKEN }
+    const taken = await takenByConsult($, e)
+    if (taken !== null) return { drop: taken }
+    const result = await next(e)
+    if (result.drop === undefined && isUserWords(e.origin)) await rememberSaid($, result.text)
+    return result
   }).catch((_$, e, next) => next(e))
 
   // 相談用のエージェントに頼んだ要約が返ってきたら、待っている側へ渡す
