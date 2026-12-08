@@ -6,3 +6,4 @@ skills/synced/
 
 # スクリプトの型検査の道具（package.json）
 node_modules/
+a.out
