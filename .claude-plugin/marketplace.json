@@ -3,6 +3,11 @@
   "owner": { "name": "pomesaka" },
   "plugins": [
     {
+      "name": "agent-tools-guard",
+      "source": "./mods/agent-tools-guard",
+      "description": "Makes the Bash(...) patterns in an agent definition's tools field take effect: a subagent's Bash call that matches none of its type's patterns, or that chains commands, is denied"
+    },
+    {
       "name": "danger-guard",
       "source": "./mods/danger-guard",
       "description": "Before the agent runs a Bash command, blocks the ones that can wreck the machine or the user's data beyond the working repository: sudo, deletes of broad places and precious files, disk erasure, shutdown, and process kills that would also stop the user's applications"

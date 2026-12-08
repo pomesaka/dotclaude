@@ -2,7 +2,7 @@
 name: review-code
 description: 変更差分を、利用者の規約と設計の基準に照らしてレビューする。
 when_to_use: 「レビューして」「差分を見て」「PR前に確認して」「コードを見てほしい」と言われたとき。ドメインモデルの設計は model-domain、複雑さの診断は diagnose-complexity を使う。
-allowed-tools: Read, Grep, Glob, Bash(jj diff *), Bash(jj diffu *), Bash(git diff *), Bash(gh pr diff *)
+allowed-tools: Read, Grep, Glob, Bash(jj diff *), Bash(jj diffu *), Bash(git diff *), Bash(gh pr diff *), Bash(bun ~/.claude/skills/review-code/review-tree.ts *)
 context: fork
 agent: general-purpose
 ---
@@ -55,6 +55,16 @@ agent: general-purpose
 3. 差分が振る舞いを変えていれば、守る振る舞いを洗い出し、それぞれが適切なテストサイズのテストで確かめられているかを見る。振る舞いの多い変更は、`test-reviewer` エージェントに任せるよう報告に書く
 4. 差分が例外の扱いかログの出力に触れていれば、`log-reviewer` エージェントに任せるよう報告に書く
 5. 差分が migration、スキーマ、型の欄を足すか変えていれば、PR の本文か Design Doc に「モデルの変化」の行があるかを見る。無ければ `設計` として指摘する。ローカルの差分で PR の本文が無いときは、その行が要る変更だと報告に書く
+
+### テストを走らせて確かめるとき
+
+指摘を確かめるために、テストやビルドを走らせるか、試しのテストを書いて走らせるときは、`review-tree.ts` で対象の revision をレビューごとの新しいフォルダに書き出し、その中だけで走らせる。
+
+1. `bun ~/.claude/skills/review-code/review-tree.ts export <リポジトリか workspace のパス> <revision>` を打つ。書き出したフォルダのパスが 1 行で出る。比べる版が要れば、その revision も別に書き出す
+2. 試しのテストは、書き出したフォルダの中に Write で置く
+3. `bun ~/.claude/skills/review-code/review-tree.ts run <フォルダ> -- <コマンド>` で走らせる（例: `-- mise exec -- moon test --target native -p <パッケージ>`）。100 秒で切るので、長いものは Bash の timeout を延ばして `--timeout <秒>` を渡す
+
+依頼に書かれた作業コピー、リポジトリの本体、共有の scratchpad では、テストもビルドも走らせない。ほかのセッションが取り込みやビルドに使っており、走らせるとぶつかるか、中身を上書きする。
 
 ## 報告すること
 

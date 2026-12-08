@@ -5,6 +5,7 @@ Claude CodeのMod（`plugins/mods`）の置き場。このリポジトリをフ�
 | Mod | 内容 |
 |---|---|
 | `jj` | プロンプトの下の行に、jjの件数（未コミット、未push）と`commit`、`log`の札を足す。jjのログをpaneに出す |
+| `agent-tools-guard` | サブエージェントのBashを、その型の定義の`tools`に書いた`Bash(...)`のパターンで照らし、当たらない呼び出しと、つないだ呼び出しを止める。エンジンはパターンを効かせないので、定義に書いた絞りを書いたとおりに効かせる |
 | `danger-guard` | ClaudeがBashで実行する前に、マシンや利用者のデータを広く壊しうるコマンド（`sudo`、広い場所や大事なファイルの削除、ディスクの消去、電源、利用者のアプリを巻き込むプロセスの停止など）を止める |
 | `human-edit` | 利用者にファイルを手で編集してもらう`human_edit`ツール |
 | `next-step` | ターンの終わりに、利用者が次に打ちそうな文をプロンプトの上に札として並べる。先頭はClaude Code自身の案、残りは会話を分岐させて聞いた案。押すとその文が送られる |
@@ -35,6 +36,7 @@ Claude CodeのMod（`plugins/mods`）の置き場。このリポジトリをフ�
 
 ```bash
 claude plugin marketplace add ~/github.com/pomesaka/dotclaude
+claude plugin install agent-tools-guard@dotclaude --scope user
 claude plugin install danger-guard@dotclaude --scope user
 claude plugin install human-edit@dotclaude --scope user
 claude plugin install jj@dotclaude --scope user

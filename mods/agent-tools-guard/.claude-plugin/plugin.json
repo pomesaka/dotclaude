@@ -1,0 +1,8 @@
+{
+  "name": "agent-tools-guard",
+  "version": "0.1.0",
+  "description": "Makes the Bash(...) patterns in an agent definition's tools field take effect: a subagent's Bash call that matches none of its type's patterns, or that chains commands, is denied",
+  "author": {
+    "name": "pomesaka"
+  }
+}

@@ -10,7 +10,7 @@ tools: Bash(~/github.com/pomesaka/xwhiteboard/bin/xwb *), Bash(/Users/pomesaka/g
 
 依頼に、ボードのパス、文字起こしの `events/` のパス、置き場の `CLAUDE.md` のパス、前回どこまで読んだか（`at`）が書いてある。会議中に調べた結果があれば、その要点と出典も書いてある。足りなければ、書き足さずに何が足りないかを返す。
 
-xwb のコマンドは `~/github.com/pomesaka/xwhiteboard/bin/xwb`。PATH に入っていないので、絶対パスで呼ぶ。
+xwb のコマンドは `~/github.com/pomesaka/xwhiteboard/bin/xwb`。PATH に入っていないので、絶対パスで呼ぶ。Bash は、`tools` に書いた xwb の呼び出ししか通らない（`agent-tools-guard` の Mod が止める）。1回の呼び出しに xwb のコマンドを1つだけ書き、ボードも絶対パスで渡す。変数、`cd`、`;`、パイプは使わない。`apply` の JSON は、改行を含めて `'…'` で囲んでよい。
 
 ## 進め方
 
