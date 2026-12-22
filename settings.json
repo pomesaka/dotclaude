@@ -93,7 +93,9 @@
     "verify-guide@dotclaude": true,
     "write-guard@dotclaude": true,
     "check-streak@dotclaude": true,
-    "budget@dotclaude": true
+    "budget@dotclaude": true,
+    "agent-tools-guard@dotclaude": true,
+    "xmetrics@xmetrics": true
   },
   "extraKnownMarketplaces": {
     "claude-deck": {
@@ -112,6 +114,12 @@
       "source": {
         "source": "github",
         "repo": "pomesaka/ui-design"
+      }
+    },
+    "xmetrics": {
+      "source": {
+        "source": "directory",
+        "path": "/Users/pomesaka/github.com/pomesaka/xmetrics"
       }
     }
   },

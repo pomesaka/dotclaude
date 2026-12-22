@@ -1,11 +1,11 @@
-// Gengar（Claude Code の OpenTelemetry を受ける手元の Prometheus と Loki）から、直近の時間とトークンのかかり方を読む。
+// xmetrics（Claude Code の OpenTelemetry を受ける手元の Prometheus と Loki）から、直近の時間とトークンのかかり方を読む。
 // 性能を直す所を探す材料にする。どこを直すかは、読んだエージェントが決める。
 //
 //   bun metrics.ts [--days 7]
 //
 // Prometheus か Loki が、間を空けて数回確かめても ready を返さなければ、届かなかった URL と
 // 次に確かめるコマンドを書いて 1 で終わる。指標と属性の名前は
-// ~/github.com/pomesaka/Gengar/docs/otel-metrics-reference.md にある
+// ~/github.com/pomesaka/xmetrics/docs/otel-metrics-reference.md にある
 const PROMETHEUS = { base: 'http://127.0.0.1:9090', readyPath: '/-/ready' }
 const LOKI = { base: 'http://127.0.0.1:3100', readyPath: '/ready' }
 const SERVICE = '{service_name="claude-code"}'
@@ -46,7 +46,7 @@ const isReady = async (server: Server): Promise<boolean> => {
 }
 
 // ready を確かめる回数と間。
-// WHY 待ち直す: 動いている Gengar でも、1 回目だけ ready が返らず、すぐ後の再実行で通ったことがある（2026-12）
+// WHY 待ち直す: 動いている xmetrics でも、1 回目だけ ready が返らず、すぐ後の再実行で通ったことがある（2026-12）
 const READY_ATTEMPTS = 5
 const READY_INTERVAL_MS = 2_000
 
@@ -69,7 +69,7 @@ export const waitReady = async <T>(
 // WHY NOT「動いていない」と書く: 届かない理由は、止まっている以外にも起動の途中や一時の遅れがある。
 //   言い切ると、読んだエージェントが確かめずに諦める
 export const notReadyMessage = (urls: string[]): string =>
-  `ready が返らない: ${urls.join(', ')}。Gengar のコンテナが動いているかを /opt/podman/bin/podman ps で確かめる`
+  `ready が返らない: ${urls.join(', ')}。xmetrics のコンテナが動いているかを /opt/podman/bin/podman ps で確かめる`
 
 // 失敗は投げずに理由の文で返す。並べて投げたクエリの1つが先に落ちても、捕まらない reject で終了コードが 1 にならないように
 const query = async (base: string, path: string, promql: string): Promise<Row[] | string> => {

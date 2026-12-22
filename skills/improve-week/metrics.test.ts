@@ -63,10 +63,10 @@ describe('waitReady', () => {
 })
 
 test.each<{ urls: string[]; want: string }>([
-  { urls: ['http://127.0.0.1:3100/ready'], want: 'ready が返らない: http://127.0.0.1:3100/ready。Gengar のコンテナが動いているかを /opt/podman/bin/podman ps で確かめる' },
+  { urls: ['http://127.0.0.1:3100/ready'], want: 'ready が返らない: http://127.0.0.1:3100/ready。xmetrics のコンテナが動いているかを /opt/podman/bin/podman ps で確かめる' },
   {
     urls: ['http://127.0.0.1:9090/-/ready', 'http://127.0.0.1:3100/ready'],
-    want: 'ready が返らない: http://127.0.0.1:9090/-/ready, http://127.0.0.1:3100/ready。Gengar のコンテナが動いているかを /opt/podman/bin/podman ps で確かめる',
+    want: 'ready が返らない: http://127.0.0.1:9090/-/ready, http://127.0.0.1:3100/ready。xmetrics のコンテナが動いているかを /opt/podman/bin/podman ps で確かめる',
   },
 ])('notReadyMessage は届かなかった URL と次のコマンドを出す（$urls）', ({ urls, want }) => {
   expect(notReadyMessage(urls)).toBe(want)

@@ -43,7 +43,7 @@ pomesakaのサブスクリプションの週の枠は、使い切らずに余っ
 
 1. **ベストプラクティスとの差分**: `check-best-practices`を呼ぶ
 2. **docsとスキルの整理**: `curate-docs`を呼ぶ。報告の後に直す範囲を`AskUserQuestion`で聞く手順は、聞かずに「食い違いと壊れた参照だけを直す」で進め、ほかの候補は`add_question`に残す。直した後はevalsで確かめる（`curate-docs`の本文にある手順）
-3. **メトリクスから性能を直す所を探す**: `bun ~/.claude/skills/improve-week/metrics.ts --days 7`で、Gengar（手元のPrometheusとLoki）から、トークン、スキルごとと道具ごとの所要時間、失敗の数、所要時間の長いセッションを読む。ready が返らなければ、この段を飛ばして報告に書く。目立つセッションは`session-timeline`で工程を見て、余分な呼び出しや飛ばした工程を探す。繰り返している手順は`find-repeats`で数える。指標と属性の名前は`~/github.com/pomesaka/Gengar/docs/otel-metrics-reference.md`にあり、スクリプトに無い問いはそこのPromQLとLogQLの例から組む
+3. **メトリクスから性能を直す所を探す**: `bun ~/.claude/skills/improve-week/metrics.ts --days 7`で、xmetrics（手元のPrometheusとLoki）から、トークン、スキルごとと道具ごとの所要時間、失敗の数、所要時間の長いセッションを読む。ready が返らなければ、この段を飛ばして報告に書く。目立つセッションは`session-timeline`で工程を見て、余分な呼び出しや飛ばした工程を探す。繰り返している手順は`find-repeats`で数える。指標と属性の名前は`~/github.com/pomesaka/xmetrics/docs/otel-metrics-reference.md`にあり、スクリプトに無い問いはそこのPromQLとLogQLの例から組む
 4. **切り出せる仕事を探す**: `bun ~/.claude/skills/improve-week/agents.ts --days 14 <書き出し先.tsv>`で、エージェントの型ごとの件数と、general-purposeへの依頼の一覧を出す。似た依頼が繰り返されていれば、スキルかエージェントの定義に切り出す候補にする
 5. **使っていないスキル、まとめた方がいいスキルを探す**: `curate-docs`の本文の手順（`usage.ts`の日数と、0回のものを消す候補にする前の確かめ方）で数える。2段めで数えていれば、その結果を使う。`--exclude-session`に渡すIDは、`claude-deck list`で自分の行（`id`が環境変数`CLAUDE_DECK_SESSION_ID`の行）の`claude_session_id`にある
 6. **話題の道具や手法を試す**: 残りの予算で、`research`のエージェントに、Claude Codeとエージェントの開発でいま話題になっている道具や手法を調べさせ、`~/github.com/pomesaka/sandbox`で試す
