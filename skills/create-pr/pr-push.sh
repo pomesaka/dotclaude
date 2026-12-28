@@ -1,7 +1,9 @@
 #!/bin/sh
 # @ を push し、PR を作るか本文を直す。create-pr と update-pr から呼ぶ。
-# 使い方: pr-push.sh [-r <revset>] <ブランチ名> <タイトル> <本文のファイル> [ベースのブランチ（既定 main）]
+# 使い方: pr-push.sh [-C <ワークスペース>] [-r <revset>] <ブランチ名> <タイトル> <本文のファイル> [ベースのブランチ（既定 main）]
+# -C: jj と gh を、このワークスペースで動かす。省けばカレントディレクトリ
 # -r: @ の代わりに push するリビジョン（1つに決まる revset）。省けば @
+# .git の無い jj のワークスペース（scratchpad に作ったものなど）では、GH_REPO を jj の origin から決める
 #
 # - ブランチが origin に無ければ jj git push --named <ブランチ>=<リビジョン>、あれば移して push する
 # - そのブランチの PR が無ければ gh pr create、あれば gh pr edit
@@ -11,10 +13,12 @@ set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
 revset=@
-while getopts r: opt; do
+workspace=
+while getopts C:r: opt; do
   case $opt in
+    C) workspace=$OPTARG ;;
     r) revset=$OPTARG ;;
-    *) echo "pr-push.sh: 使い方: pr-push.sh [-r <revset>] <ブランチ名> <タイトル> <本文のファイル> [ベース]" >&2; exit 2 ;;
+    *) echo "pr-push.sh: 使い方: pr-push.sh [-C <ワークスペース>] [-r <revset>] <ブランチ名> <タイトル> <本文のファイル> [ベース]" >&2; exit 2 ;;
   esac
 done
 shift $((OPTIND - 1))
@@ -22,6 +26,22 @@ branch=${1:?pr-push.sh: ブランチ名を渡す}
 title=${2:?pr-push.sh: タイトルを渡す}
 body=${3:?pr-push.sh: 本文のファイルを渡す}
 base=${4:-main}
+
+# WHY -C と GH_REPO をここで決める: 呼ぶ側が cd と GH_REPO を複合コマンドで前に付けて回避していた（2026-12、retro cm7s3e）
+if [ -n "$workspace" ]; then
+  cd "$workspace" || { echo "pr-push.sh: -C のワークスペースに入れない: $workspace" >&2; exit 2; }
+fi
+# WHY .git があるときは決めない: gh は remote が複数あると upstream を優先するなど自分で選ぶ。origin で上書きすると fork の流れを壊す
+if [ -z "${GH_REPO:-}" ] && ! git rev-parse --git-dir >/dev/null 2>&1; then
+  origin=$(jj git remote list | awk '$1 == "origin" { print $2 }')
+  if [ -z "$origin" ]; then
+    echo "pr-push.sh: .git が無く、jj に origin の remote も無い。GH_REPO=<owner/repo> を付けて呼ぶ" >&2
+    exit 2
+  fi
+  GH_REPO=$(printf '%s\n' "$origin" | sed -E 's#^(ssh://)?git@##; s#^https://##; s#:#/#; s#\.git$##')
+  export GH_REPO
+  echo "== GitHub のリポジトリ: ${GH_REPO}（.git が無いので jj の origin から決めた）"
+fi
 
 case $branch in
   release/*) echo "pr-push.sh: release/ は trunk 用の名前。feat/、fix/、docs/、chore/、hotfix/ から選ぶ" >&2; exit 2 ;;
