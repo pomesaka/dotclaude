@@ -34,6 +34,8 @@ export const LIMIT = {
   message: 16,
   state: 12,
   event: 10,
+  /** codeblock の1行。半角で120字。超える行は横にスクロールして読むことになる */
+  codeLine: 60,
   // 見本と型の例で最大の節（fixtures/render/sample.json の「議題」、170字）に余裕を足した値（pomesakaと確認、2026-12-06）
   sectionProse: 200,
 } as const;
@@ -124,7 +126,13 @@ export type StateNode = { label: string; final: boolean };
 export type Transition = { from: number; to: number; event: string; mark?: string };
 export type StateBlock = { type: "state"; title: string; states: StateNode[]; marks: string[]; transitions: Transition[] };
 
-export const BLOCK_TYPES = ["table", "cards", "checklist", "qa", "decide", "timeline", "versus", "bars", "flow", "sequence", "state"] as const;
+/** コマンドや設定を数行そのまま見せる囲み。text は装飾を読まず、書いたとおりに出す。lang は囲みの上に出す札（bash、json など）で、色分けはしない。
+ *  名前を code にしないのは、文の中の `code`（Token の code）と取り違えないため */
+export type CodeBlock = { type: "codeblock"; text: string; lang?: string };
+/** codeblock の行の数の上限。資料に載せるのは要る数行だけにし、ファイルの全体はリンクか src で指す */
+export const CODE_LINES_MAX = 20;
+
+export const BLOCK_TYPES = ["table", "cards", "checklist", "qa", "decide", "timeline", "versus", "bars", "flow", "sequence", "state", "codeblock"] as const;
 export type BlockType = (typeof BLOCK_TYPES)[number];
 export type Block =
   | TableBlock
@@ -137,7 +145,8 @@ export type Block =
   | BarsBlock
   | FlowBlock
   | SequenceBlock
-  | StateBlock;
+  | StateBlock
+  | CodeBlock;
 
 export type Section = { id: string; head: string; key: boolean; blocks: Block[]; src?: string };
 /** 資料の型。SKILL.md の型の表の写し */
@@ -468,6 +477,29 @@ function fieldValueOf(c: Ctx, v: unknown, at: string, marks: string[]): FieldVal
   return { kind: "qa", items };
 }
 
+/** codeblock の text。装飾（`…`、リンク、節の参照）を読まないので text() を通さず、行の数と1行の字数だけを見る。
+ *  末尾の改行は外す。JSON に書くとき最後の行に付けがちで、描くと空の行が1つ増えるため
+ *  WHY 1行の字数も見る: 行の数だけでは、段落をコードの囲みに入れれば字数の上限をよけられる */
+function codeText(c: Ctx, v: unknown, at: string): string {
+  if (typeof v !== "string") {
+    c.fail(at, v === undefined ? "必須の欄が無い" : "文字列でない");
+    return "";
+  }
+  const body = v.replace(/\n+$/, "");
+  if (body.trim() === "") {
+    c.fail(at, "空");
+    return body;
+  }
+  const lines = body.split("\n");
+  if (lines.length > CODE_LINES_MAX) c.fail(at, `${lines.length}行で、上限${CODE_LINES_MAX}行を超える。要る行だけを載せ、全体はリンクか src で指す`);
+  lines.forEach((line, i) => {
+    let w = 0;
+    for (const ch of line) w += isHalf(ch.codePointAt(0) ?? 0) ? 0.5 : 1;
+    if (w > LIMIT.codeLine) c.fail(at, `${i + 1}行目が${w}字で、上限${LIMIT.codeLine}字（半角${LIMIT.codeLine * 2}字）を超える。行を分けるか、長い値を変数に置く`);
+  });
+  return body;
+}
+
 /** 名前で書いた端（sequence の from と to、state の from と to）を添字にする */
 function nameIndex(c: Ctx, v: unknown, at: string, names: readonly string[], what: string): number {
   const name = typeof v === "string" ? v : undefined;
@@ -749,6 +781,12 @@ function block(c: Ctx, v: unknown, at: string): Block | undefined {
       }
       return { type: "state", title: text(c, o.title, `${a}.title`, LIMIT.head), states, marks, transitions };
     }
+    case "codeblock": {
+      const o = record(c, v, a, ["type", "text", "lang"]);
+      const block: CodeBlock = { type: "codeblock", text: codeText(c, o.text, `${a}.text`) };
+      if (o.lang !== undefined) block.lang = text(c, o.lang, `${a}.lang`, LIMIT.label, { noRef: true });
+      return block;
+    }
     default:
       known satisfies never;
       throw new Error(`部品の種類 ${String(known)} の検査が無い`);
@@ -790,6 +828,8 @@ export function bodyText(doc: Doc): string {
   if (doc.src !== undefined) out.push(doc.src);
   const timeRows = (rows: TimelineRow[]) => rows.flatMap((r) => [r.label, ...r.bars.flatMap((b) => [b.text, b.owner ?? ""]), ...r.marks.map((m) => m.text)]);
   const flowNode = (n: FlowNode) => [n.label, n.sub ?? "", n.mark ?? ""];
+  /** 書いたとおりに画面に出る字 */
+  const raw: string[] = [];
   for (const s of doc.sections) {
     out.push(s.head);
     if (s.src !== undefined) out.push(s.src);
@@ -836,12 +876,17 @@ export function bodyText(doc: Doc): string {
         case "state":
           out.push(b.title, ...b.states.map((st) => st.label), ...b.transitions.flatMap((t) => [t.event, t.mark ?? ""]));
           break;
+        case "codeblock":
+          // text は装飾を読まずに出すので、shown を通さない（下の map で通ると ` を装飾として外してしまう）
+          out.push(b.lang ?? "");
+          raw.push(b.text);
+          break;
         default:
           b satisfies never;
       }
     }
   }
-  return out.map((s) => shown(s, heads)).join("\n");
+  return [...out.map((s) => shown(s, heads)), ...raw].join("\n");
 }
 
 /** 節の文の部品（cards、checklist、qa）の字数の合計。表、図、decide は数えない */

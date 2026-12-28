@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { bodyText, type Doc, headsOf, LIMIT, parseDoc, proseWidth, pickMismatch, SHORTEN_HINT, stateGaps, textWidth, unusedTerms } from "./doc";
+import { bodyText, CODE_LINES_MAX, type Doc, headsOf, LIMIT, parseDoc, proseWidth, pickMismatch, SHORTEN_HINT, stateGaps, textWidth, unusedTerms } from "./doc";
 import { answerText, copyStatus, renderHtml } from "./render";
 
 const fixture = (name: string): unknown => JSON.parse(readFileSync(join(import.meta.dir, "fixtures", "render", name), "utf-8"));
@@ -117,6 +117,7 @@ describe("欄ごとの上限", () => {
     ["state の題", LIMIT.head, (s) => withBlock(stateOf({ title: s }))],
     ["state の状態", LIMIT.state, (s) => withBlock(stateOf({ states: [s, { label: "b", final: true }], transitions: [{ from: s, to: "b", event: "e" }] }))],
     ["state の出来事", LIMIT.event, (s) => withBlock(stateOf({ transitions: [{ from: "a", to: "b", event: s }] }))],
+    ["codeblock の lang", LIMIT.label, (s) => withBlock({ type: "codeblock", lang: s, text: "x" })],
   ];
   test.each(cases)("%s: 上限ちょうどは通り、半角1字足すと止まる", (_name, limit, make) => {
     expect(errorsOf(make(full(limit)))).toEqual([]);
@@ -563,6 +564,8 @@ describe("文字列を変えても要素が増えない", () => {
             return { ...b, title: s };
           case "versus":
             return b;
+          case "codeblock":
+            return { ...b, text: s, ...(b.lang === undefined ? {} : { lang: s }) };
           default:
             b satisfies never;
             return b;
@@ -1478,5 +1481,75 @@ describe("図で組む型の表の列", () => {
   ])("%s", (_name, front, cols, ok) => {
     const errors = errorsOf(tableDoc(front, cols));
     expect(errors).toEqual(ok ? [] : [expect.stringContaining(".blocks[0](table).cols")]);
+  });
+});
+
+describe("コードの囲み（codeblock）", () => {
+  const code = (extra: Record<string, unknown>) => ({ type: "codeblock", ...extra });
+  const htmlOf = (extra: Record<string, unknown>) => renderHtml(docOf(withBlock(code(extra))));
+  /** 描いた囲みの <code> の中身 */
+  const inner = (extra: Record<string, unknown>) => /<pre tabindex="0"><code>([\s\S]*?)<\/code><\/pre>/.exec(htmlOf(extra))?.[1];
+
+  test.each([
+    ["タグはエスケープ", "<script>alert(1)</script>", "&lt;script&gt;alert(1)&lt;/script&gt;"],
+    ["& と引用符はエスケープ", `a && echo "x" 'y'`, "a &amp;&amp; echo &quot;x&quot; &#39;y&#39;"],
+    ["` は装飾にせず文字のまま", "echo `date`", "echo `date`"],
+    ["リンクの記法は文字のまま", "[題](https://e.example)", "[題](https://e.example)"],
+    ["節の参照の記法は文字のまま", "[[#nope]]", "[[#nope]]"],
+    ["閉じていない ` も通る", "a`b", "a`b"],
+    ["改行と字下げを保つ", "{\n  \"a\": 1\n}", "{\n  &quot;a&quot;: 1\n}"],
+    ["末尾の改行は外す", "ls\n\n", "ls"],
+  ])("%s", (_name, text, expected) => {
+    expect(inner({ text })).toBe(expected);
+  });
+
+  test.each([
+    ["空", "", "空"],
+    ["空白と改行だけ", "  \n\t\n", "空"],
+    ["text が無い", undefined, "必須の欄が無い"],
+    ["text が数", 3, "文字列でない"],
+  ])("text が%s なら止まる", (_name, text, msg) => {
+    const errors = errorsOf(withBlock(code({ text })));
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain(msg);
+  });
+
+  const lines = (n: number) => Array.from({ length: n }, (_, i) => `l${i}`).join("\n");
+  test.each([
+    [`${CODE_LINES_MAX}行`, lines(CODE_LINES_MAX), true],
+    [`${CODE_LINES_MAX + 1}行`, lines(CODE_LINES_MAX + 1), false],
+    [`${CODE_LINES_MAX}行と末尾の改行`, `${lines(CODE_LINES_MAX)}\n`, true],
+    ["全角で上限ちょうどの行", full(LIMIT.codeLine), true],
+    ["半角で上限ちょうどの行", "x".repeat(LIMIT.codeLine * 2), true],
+    ["半角で上限を1字超える行", "x".repeat(LIMIT.codeLine * 2 + 1), false],
+    ["2行目だけが上限を超える", `a\n${full(LIMIT.codeLine)}あ`, false],
+  ])("%s", (_name, text, ok) => {
+    expect(errorsOf(withBlock(code({ text })))).toHaveLength(ok ? 0 : 1);
+  });
+
+  test.each([
+    ["lang があれば札を出す", { text: "x", lang: "bash" }, '<span class="lang">bash</span>'],
+    ["lang が無ければ札を出さない", { text: "x" }, null],
+  ])("%s", (_name, extra, expected) => {
+    const out = htmlOf(extra);
+    if (expected === null) expect(out).not.toContain('class="lang"');
+    else expect(out).toContain(expected);
+  });
+
+  test("知らない欄は止まる", () => {
+    expect(errorsOf(withBlock(code({ text: "x", title: "t" })))[0]).toContain("知らない欄「title」");
+  });
+
+  test.each([
+    // 段落の字数の上限（sectionProse）は文の部品だけを数え、コードの囲みは数えない
+    ["図で組む型の節に上限まで書いても、節の文の字数に数えない", { ...withBlock(code({ text: Array.from({ length: CODE_LINES_MAX }, () => full(LIMIT.codeLine)).join("\n") })), ...pyramidFront }],
+    // 言葉の表の語がコードの中にだけ出ても、本文に出たとみなす
+    ["言葉の表の語がコードの中にだけ出る", { ...withBlock(code({ text: "jj git push --allow-new" })), ...pyramidFront, terms: [{ word: "--allow-new", means: "新しい bookmark を送る" }] }],
+  ])("%s", (_name, input) => {
+    expect(errorsOf(input)).toEqual([]);
+  });
+
+  test("bodyText はコードを ` ごと書いたとおりに含む", () => {
+    expect(bodyText(docOf(withBlock(code({ text: "echo `date`" }))))).toContain("echo `date`");
   });
 });

@@ -662,6 +662,15 @@
               "event": "出し直す"
             }
           ]
+        },
+        {
+          "type": "codeblock",
+          "lang": "bash",
+          "text": "bun ~/.claude/skills/compose-doc/scripts/render.ts doc.json\nrg -n '<section' doc.html | head -n 3 && echo \"`ok` & done\"\n"
+        },
+        {
+          "type": "codeblock",
+          "text": "{\n\t\"kind\": \"pyramid\",\n\t\"title\": \"移行の方式\"\n}"
         }
       ]
     }

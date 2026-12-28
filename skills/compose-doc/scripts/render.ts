@@ -16,6 +16,7 @@ import {
   type Axis,
   type Block,
   type CardsBlock,
+  type CodeBlock,
   dateOf,
   isHalf,
   LIMIT,
@@ -680,6 +681,15 @@ function state(t: TextRender, b: StateBlock): string {
   return figure(t, `<svg viewBox="0 0 ${W} ${h}" role="img" aria-label="${t.plain(b.title)}">${out.join("")}</svg>`, b.title, legend);
 }
 
+// ---- 部品: コードの囲み ----
+
+/** text は装飾を読まずエスケープだけして出す。長い行は折り返さず横にスクロールする（字下げが崩れると読めないため）。
+ *  スクロールする箱はキーボードでも動かせるように tabindex を付ける */
+function codeblock(t: TextRender, b: CodeBlock): string {
+  const lang = b.lang === undefined ? "" : `<span class="lang">${t.html(b.lang)}</span>`;
+  return `<div class="cb" data-codeblock>${lang}<pre tabindex="0"><code>${escapeHtml(b.text)}</code></pre></div>`;
+}
+
 /** at は資料の中で一意な部品の名前（節の id と部品の番号） */
 function block(t: TextRender, b: Block, sectionId: string, at: string): string {
   switch (b.type) {
@@ -714,6 +724,8 @@ function block(t: TextRender, b: Block, sectionId: string, at: string): string {
       return sequence(t, b);
     case "state":
       return state(t, b);
+    case "codeblock":
+      return codeblock(t, b);
     default:
       b satisfies never;
       return "";
@@ -785,6 +797,8 @@ svg{min-width:900px;width:100%;max-width:1600px;height:auto;font-family:var(--fo
 .ls.init{width:10px;height:10px;border-radius:50%;background:var(--fg)}.ls.final{width:20px;height:12px;border:3px double var(--muted);border-radius:4px}
 section.key{background:var(--accent-soft);border-radius:10px;padding:14px 16px}section.key h2{font-size:1.2rem}
 a{color:var(--accent)}code{font-size:.85em}.src code{font-size:1em}
+.cb{background:var(--surface);border:1px solid var(--line);border-radius:6px;min-width:0}.cb .lang{display:block;padding:6px 14px 0;font-size:.78rem;color:var(--muted)}
+.cb pre{margin:0;padding:8px 14px 10px;overflow-x:auto;font-size:.86rem;line-height:1.5;tab-size:4}.cb code{font-size:1em;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Noto Sans Mono CJK JP",monospace;color:var(--fg)}
 `;
 
 export function renderHtml(doc: Doc): string {
