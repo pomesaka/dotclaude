@@ -65,6 +65,12 @@ bun ~/.claude/skills/task-tree/build-tree.ts <ボード> <tree の JSON>
 bun ~/.claude/skills/task-tree/build-tree.ts <ボード> <tree の id>
 ```
 
+足した節を兄弟のどこに置くかは、`--after <足した節>=<兄弟>`で決める（いくつでも並べられる）。付けない節は、今のボードの上から順に並ぶので、置き場所が足したときの座標で決まる。y を手で書き換えて順を合わせない。
+
+```sh
+bun ~/.claude/skills/task-tree/build-tree.ts <ボード> <tree の id> --after <足した節>=<兄弟>
+```
+
 ## 返すもの
 
 描いた後、pomesakaに、今日始められる鎖の先頭と、ほかの枝の答えを待っている葉を短く伝える。引っかかる所はボードのコメントで返ってくるので、直したら、どちらの読み方で直したかを返事に書く。

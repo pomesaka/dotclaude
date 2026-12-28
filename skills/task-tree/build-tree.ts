@@ -1,6 +1,7 @@
 // 使い方:
 //   bun build-tree.ts <ボードのファイル> <tree の JSON のファイル>   初めて描く（template で節と矢印を作り、並べる）
-//   bun build-tree.ts <ボードのファイル> <tree の id>                並べ直す（ボードの今の節と矢印をそのまま使う）
+//   bun build-tree.ts <ボードのファイル> <tree の id> [--after <節>=<兄弟>]…  並べ直す（ボードの今の節と矢印をそのまま使う）
+//     --after: 足した節を、同じ親の兄弟のすぐ後に置く。渡さない節は、今のボードの上から順に並べる
 // tree の JSON は xwb template の tree の形（kind, id, title, x, y, root）。
 //
 // 描いた後の元はボードだけにする。tree の JSON を残して直し続けると、ボードを直接直した分（xwb set、ブラウザでの直し）と
@@ -34,10 +35,22 @@ function list(board: string): Element[] {
 	return parsed.elements;
 }
 
-const [board, source] = process.argv.slice(2);
+const [board, source, ...rest] = process.argv.slice(2);
+const USAGE = "使い方: bun build-tree.ts <ボードのファイル> <tree の JSON のファイル | tree の id [--after <節>=<兄弟>]…>";
 if (!board || !source) {
-	console.error("使い方: bun build-tree.ts <ボードのファイル> <tree の JSON のファイル | tree の id>");
+	console.error(USAGE);
 	process.exit(1);
+}
+// WHY --after: 兄弟の順は y 座標から読むので、xwb add --in で足した節は枠の上のほうに入り、先頭の兄弟になった。
+// 置き場所が座標の副作用で決まり、狙った位置に入れるには y を手で書き換えるしかなかった（2026-12、retro cgcp34）
+const after = new Map<string, string>();
+for (let i = 0; i < rest.length; i += 2) {
+	const [node, sibling] = (rest[i + 1] ?? "").split("=");
+	if (rest[i] !== "--after" || !node || !sibling || source.endsWith(".json")) {
+		console.error(USAGE);
+		process.exit(1);
+	}
+	after.set(node, sibling);
 }
 
 let treeId: string;
@@ -75,6 +88,7 @@ if (!frame || !byId.has(rootId)) {
 const arrows = els.filter((e) => e.type === "arrow" && e.from && e.to);
 const nodes = new Map<string, TreeNode>();
 const edges = new Map<string, string[]>();
+const placed = new Set<string>();
 const visit = (id: string) => {
 	if (nodes.has(id)) {
 		console.error(`矢印が ${id} に2回入る。木は節を共有できない`);
@@ -88,10 +102,25 @@ const visit = (id: string) => {
 		.filter((c): c is Element => c !== undefined && c.type === "shape")
 		.sort((a, b) => (a.y ?? 0) - (b.y ?? 0))
 		.map((c) => c.id);
+	for (const [node, sibling] of after) {
+		if (!children.includes(node) && !children.includes(sibling)) continue;
+		if (!children.includes(node) || !children.includes(sibling) || node === sibling) {
+			console.error(`--after ${node}=${sibling}: ${node} と ${sibling} は同じ親（${id}）の子でない`);
+			process.exit(1);
+		}
+		children.splice(children.indexOf(node), 1);
+		children.splice(children.indexOf(sibling) + 1, 0, node);
+		placed.add(node);
+	}
 	if (children.length > 0) edges.set(id, children);
 	for (const c of children) visit(c);
 };
 visit(rootId);
+const unplaced = [...after.keys()].filter((n) => !placed.has(n));
+if (unplaced.length > 0) {
+	console.error(`--after の節が tree ${treeId} の中に無い: ${unplaced.join(", ")}`);
+	process.exit(1);
+}
 
 const ops: SetOp[] = layoutTree(nodes, edges, rootId, { id: treeId, y: frame.y ?? 0 });
 // xwb は動かした節が、まだ動かしていない節と重なると押し出すので、位置がそろうまで当て直す
