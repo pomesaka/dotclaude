@@ -1,6 +1,7 @@
 #!/bin/sh
 # listen スキルの読み込み時に走る。引数で分ける。
-#   mic | web: xlisten を切り離して起動し、聞き始めるまで待って、Monitor に渡すコマンドを出す
+#   mic | web [xlisten の旗]: xlisten を切り離して起動し、聞き始めるまで待って、Monitor に渡すコマンドを出す。
+#     後ろの旗（--no-enhance など）は xlisten listen にそのまま渡す
 #   stop: 動いている xlisten を止める
 #   なし: どちらで聞くかを利用者に聞くよう出す
 # WHY 失敗しても exit 0: 読み込み時のコマンドが 0 以外で終わると、スキルの呼び出しごと止まり、
@@ -9,6 +10,7 @@ set -u
 
 here=$(cd "$(dirname "$0")" && pwd)
 mode=${1:-}
+[ "$#" -gt 0 ] && shift
 case $mode in
   mic) flags=--no-system ;;
   web) flags= ;;
@@ -32,8 +34,9 @@ esac
 base=$HOME/.claude/tmp/xlisten
 stamp=$(date +%Y%m%d-%H%M)
 out=$base/$stamp-$mode
-log=$base/$stamp.log
-mkdir -p "$base"
+# WHY ログをフォルダの中に置く: watch.sh と stop.sh が、フォルダだけから遅れを読める
+log=$out/xlisten.log
+mkdir -p "$out"
 
 # 前の会議の xlisten が動いていたら、起動しない。止めるかは利用者が決める
 for pid_file in "$base"/*/xlisten.pid; do
@@ -46,7 +49,7 @@ for pid_file in "$base"/*/xlisten.pid; do
 done
 
 # shellcheck disable=SC2086 # flags は空か 1 語
-nohup xlisten listen --out "$out" $flags > "$log" 2>&1 < /dev/null &
+nohup xlisten listen --out "$out" $flags "$@" > "$log" 2>&1 < /dev/null &
 pid=$!
 
 # 起動には whisper、RE-USE、話者分離のモデルを読む数秒がかかる。60 秒で諦める
@@ -68,5 +71,5 @@ done
 echo "聞き始めた（${mode}、PID ${pid}）"
 echo "フォルダ: $out"
 echo "ログ: $log"
-echo "Monitor のコマンド（timeout_ms は 1800000）: $here/watch.sh $out 0"
+echo "Monitor のコマンド（timeout_ms は 1800000）: $here/watch.sh $out"
 echo "止めるとき: $here/stop.sh $out"
