@@ -217,10 +217,18 @@ const saveQuestions = async ($: EngineInterface, list: OpenQuestion[]): Promise<
 
 const loadSaid = async ($: EngineInterface): Promise<SaidLine[]> => saidOf(await $.store.get(`${SAID_PREFIX}${await $.session.id()}`))
 
-// 利用者の言葉として数える出どころ。利用者が端末かRemote Controlで打った文と、Mod が利用者の言葉として送った文（pane の答え、相談の結論、rich の答え）。
+// 利用者が手元の画面で書いたコメントを届けるチャネルのサーバー。xcel はセルの、xwb はボードのコメントで、書くのはこの機械の利用者だけ
+// WHY チャネルの全部を数えない: Slack や Telegram のチャネルは、ほかの人の文も届ける
+const OWN_COMMENT_CHANNELS: readonly string[] = ['xcel', 'xwb']
+
+// 利用者の言葉として数える出どころ。利用者が端末かRemote Controlで打った文、xcel と xwb のコメント、Mod が利用者の言葉として送った文（pane の答え、相談の結論、rich の答え）。
 // WHY 伝言や知らせを数えない: ほかのセッションや裏の処理が書いた文は、利用者が決めた印にならない
+// WHY コメントを数える: 表計算やボードで同席しているあいだ、利用者は保留にもコメントで答える。数えないと保留が外せず残った（2026-12、retro cjcgop）
 const isUserWords = (origin: PromptOrigin): boolean =>
-  origin.kind === 'composer' || origin.kind === 'bridge' || (origin.kind === 'plugin' && origin.asUser === true)
+  origin.kind === 'composer' ||
+  origin.kind === 'bridge' ||
+  (origin.kind === 'channel' && OWN_COMMENT_CHANNELS.includes(origin.server)) ||
+  (origin.kind === 'plugin' && origin.asUser === true)
 
 // 利用者の言葉を控えに足す。after には、いま付け終えている、いちばん大きい番号を入れる
 const rememberSaid = async ($: EngineInterface, said: string): Promise<void> => {

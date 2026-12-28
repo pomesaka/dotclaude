@@ -101,6 +101,27 @@ const BY_WORDS: { name: string; before: Said[]; after: Said[]; userAnswer: strin
     userAnswer: '件数でなく日数で切る',
     deny: undefined,
   },
+  {
+    name: '表計算のセルのコメントも、利用者の言葉に数える',
+    before: [],
+    after: [{ text: '<channel source="xcel" kind="comment" book="a.xlsx" comment="c3">Q1 はそれで</channel>', origin: { kind: 'channel', server: 'xcel' } }],
+    userAnswer: 'Q1 はそれで',
+    deny: undefined,
+  },
+  {
+    name: 'ボードのコメントも、利用者の言葉に数える',
+    before: [],
+    after: [{ text: 'Q1 は 50 件で', origin: { kind: 'channel', server: 'xwb' } }],
+    userAnswer: 'Q1 は 50 件で',
+    deny: undefined,
+  },
+  {
+    name: 'ほかの人の文も届くチャネルは、利用者の言葉に数えない',
+    before: [],
+    after: [{ text: 'Q1 は 50 件で', origin: { kind: 'channel', server: 'slack' } }],
+    userAnswer: 'Q1 は 50 件で',
+    deny: NOT_SAID,
+  },
   // 今回の間違い: 利用者が言っていないことを、決まったことにして外す
   { name: '利用者が言っていない言葉なら拒む', before: [], after: [typed('次の作業に進んで')], userAnswer: 'Q1 は 50 件で', deny: NOT_SAID },
   { name: '問いを足す前の文は数えない', before: [typed('Q1 は 50 件で')], after: [], userAnswer: 'Q1 は 50 件で', deny: NOT_SAID },
